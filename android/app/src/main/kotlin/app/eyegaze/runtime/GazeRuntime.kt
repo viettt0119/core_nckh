@@ -39,8 +39,11 @@ interface GazeRuntime : Closeable {
 }
 
 fun interface GazeRuntimeFactory {
-    /** Builds the runtime; throws [app.eyegaze.domain.bundle.BundleException] when no valid model is installed. */
-    fun create(): GazeRuntime
+    /**
+     * Builds the runtime for a selection [grid]; throws [app.eyegaze.domain.bundle.BundleException] when no valid
+     * model is installed.
+     */
+    fun create(grid: CellGrid): GazeRuntime
 }
 
 /** Physical screen layout of this device, from the window size and the display's real pixel density. */
@@ -68,9 +71,9 @@ class DefaultGazeRuntimeFactory
         @ApplicationContext private val context: Context,
         private val screen: ScreenGeometryProvider,
     ) : GazeRuntimeFactory {
-        override fun create(): GazeRuntime {
+        override fun create(grid: CellGrid): GazeRuntime {
             val bundle = AssetBundleSource(context.assets).load()
-            return PipelineRuntime(context, bundle, screen.current(), CellGrid(rows = 3, cols = 2))
+            return PipelineRuntime(context, bundle, screen.current(), grid)
         }
     }
 

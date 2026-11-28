@@ -65,6 +65,19 @@ class CellGridTest {
     }
 }
 
+class CellGridHeaderTest {
+    @Test
+    fun `header band is not selectable and cells fill the rest`() {
+        val grid = CellGrid(3, 2, top = 0.25)
+        assertNull(grid.cellAt(ScreenPoint(0.5, 0.1)))
+        assertEquals(0, grid.cellAt(ScreenPoint(0.1, 0.26)))
+        assertEquals(5, grid.cellAt(ScreenPoint(0.9, 0.99)))
+        assertEquals(2, grid.cellAt(ScreenPoint(0.1, 0.25 + 0.75 * 0.5)))
+        for (cell in 0 until grid.size) assertEquals(cell, grid.cellAt(grid.center(cell)))
+        assertThrows<IllegalArgumentException> { CellGrid(3, 2, top = 0.6) }
+    }
+}
+
 class CellSelectorTest {
     @Test
     fun `hover changes only after dwell and remembers history`() {

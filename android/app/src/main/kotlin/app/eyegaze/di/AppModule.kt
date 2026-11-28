@@ -1,5 +1,9 @@
 package app.eyegaze.di
 
+import app.eyegaze.aac.AacOutput
+import app.eyegaze.aac.AssetBoardSource
+import app.eyegaze.aac.BoardSource
+import app.eyegaze.aac.DeviceAacOutput
 import app.eyegaze.runtime.DefaultGazeRuntimeFactory
 import app.eyegaze.runtime.GazeRuntimeFactory
 import dagger.Binds
@@ -20,6 +24,12 @@ annotation class DefaultDispatcher
 abstract class AppModule {
     @Binds
     abstract fun gazeRuntimeFactory(impl: DefaultGazeRuntimeFactory): GazeRuntimeFactory
+
+    @Binds
+    abstract fun boardSource(impl: AssetBoardSource): BoardSource
+
+    @Binds
+    abstract fun aacOutput(impl: DeviceAacOutput): AacOutput
 
     companion object {
         @Provides

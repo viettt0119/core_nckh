@@ -7,6 +7,15 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Haptic confirmation of selections (normal permission, granted at install). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Lets the app bind to the on-device text-to-speech engine (package visibility, Android 11+). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <!-- Privacy by construction (ADR-0009): frames never leave the device, so no network access at all,
          even if a dependency's manifest asks for it. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />

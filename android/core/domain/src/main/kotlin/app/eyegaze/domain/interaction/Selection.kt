@@ -2,27 +2,34 @@ package app.eyegaze.domain.interaction
 
 import app.eyegaze.domain.geometry.ScreenPoint
 
-/** A rows × cols grid covering the whole screen; cells are numbered row-major from 0. */
+/**
+ * A rows × cols grid of selectable cells, numbered row-major from 0. The top [top] fraction of the screen is
+ * reserved for a header (board title, message) and is not selectable, so the drawn cells and the gaze cells
+ * coincide exactly.
+ */
 public data class CellGrid(
     val rows: Int,
     val cols: Int,
+    val top: Double = 0.0,
 ) {
     init {
         require(rows in 1..12 && cols in 1..12) { "Grid must be between 1x1 and 12x12" }
+        require(top >= 0.0 && top < 0.5) { "Header fraction must be in [0, 0.5)" }
     }
 
     val size: Int get() = rows * cols
 
-    /** Cell under a normalized screen point, or null when the point is off-screen. */
+    /** Cell under a normalized screen point, or null when the point is off-screen or in the header. */
     public fun cellAt(p: ScreenPoint): Int? {
-        if (!(p.x >= 0.0 && p.x < 1.0 && p.y >= 0.0 && p.y < 1.0)) return null
-        return (p.y * rows).toInt() * cols + (p.x * cols).toInt()
+        if (!(p.x >= 0.0 && p.x < 1.0 && p.y >= top && p.y < 1.0)) return null
+        val v = (p.y - top) / (1.0 - top)
+        return (v * rows).toInt().coerceAtMost(rows - 1) * cols + (p.x * cols).toInt()
     }
 
     /** Centre of [cell] in normalized screen coordinates. */
     public fun center(cell: Int): ScreenPoint {
         require(cell in 0 until size) { "Cell $cell outside grid" }
-        return ScreenPoint((cell % cols + 0.5) / cols, (cell / cols + 0.5) / rows)
+        return ScreenPoint((cell % cols + 0.5) / cols, top + (cell / cols + 0.5) / rows * (1.0 - top))
     }
 }
 

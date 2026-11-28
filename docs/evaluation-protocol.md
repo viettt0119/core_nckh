@@ -24,7 +24,7 @@ All numbers in reports come from the experiments below. Every run directory stor
 | E2 | How much does calibration help? | Per test subject: k ∈ {0, 5, 9, 13} calibration targets drawn from the subject's dot positions, fit on those frames, evaluate on the remaining targets; ridge vs σ-weighted ridge vs SVR | error vs k |
 | E3 | Which design choices matter? | One change at a time vs E1: Apple vs MediaPipe crops; roll alignment on/off; face tower on/off; pose on/off; eye size 64/96/128 | Δ cm table |
 | E4 | Does export preserve accuracy, and is it fast? | PyTorch vs LiteRT FP32/FP16/INT8 on 2 000 test frames; on-device latency per stage | max/mean Δ cm; ms/frame |
-| E5 | Does the product work for people? | On-device study: N participants, grids 2×2, 2×3, 3×3, 3×4; random target cell; select by gaze + long blink | selection accuracy, time-to-select, false confirms/min, point error (cm) after calibration |
+| E5 | Does the product work for people? | On-device study: N participants, grids 2×2, 2×3, 3×3, 3×4; random target cell; select by gaze + long blink. AAC tasks on the shipped 3×2 boards: say 5 given phrases; type one short Vietnamese word with a tone | selection accuracy, time-to-select, false confirms/min, point error (cm) after calibration; phrase time, words/min, errors corrected |
 
 ## E5 session procedure
 

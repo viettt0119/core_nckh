@@ -1,0 +1,696 @@
+{
+  "version": 1,
+  "language": "vi-VN",
+  "rows": 3,
+  "cols": 2,
+  "start": "home",
+  "boards": [
+    {
+      "id": "home",
+      "title": "Trang chính",
+      "cells": [
+        {
+          "label": "Có",
+          "icon": "👍",
+          "action": {
+            "type": "speak",
+            "text": "Có"
+          }
+        },
+        {
+          "label": "Không",
+          "icon": "👎",
+          "action": {
+            "type": "speak",
+            "text": "Không"
+          }
+        },
+        {
+          "label": "Nhu cầu",
+          "icon": "🍽️",
+          "action": {
+            "type": "navigate",
+            "board": "needs"
+          }
+        },
+        {
+          "label": "Cảm giác",
+          "icon": "🤒",
+          "action": {
+            "type": "navigate",
+            "board": "feelings"
+          }
+        },
+        {
+          "label": "Gọi giúp đỡ",
+          "icon": "🆘",
+          "action": {
+            "type": "speak",
+            "text": "Làm ơn đến giúp tôi!"
+          }
+        },
+        {
+          "label": "Bàn phím",
+          "icon": "⌨️",
+          "action": {
+            "type": "navigate",
+            "board": "keyboard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "needs",
+      "title": "Nhu cầu",
+      "cells": [
+        {
+          "label": "Uống nước",
+          "icon": "💧",
+          "action": {
+            "type": "speak",
+            "text": "Tôi muốn uống nước."
+          }
+        },
+        {
+          "label": "Ăn",
+          "icon": "🍚",
+          "action": {
+            "type": "speak",
+            "text": "Tôi đói, tôi muốn ăn."
+          }
+        },
+        {
+          "label": "Đi vệ sinh",
+          "icon": "🚻",
+          "action": {
+            "type": "speak",
+            "text": "Tôi muốn đi vệ sinh."
+          }
+        },
+        {
+          "label": "Nằm nghỉ",
+          "icon": "🛏️",
+          "action": {
+            "type": "speak",
+            "text": "Tôi muốn nằm nghỉ."
+          }
+        },
+        {
+          "label": "Đổi tư thế",
+          "icon": "🔄",
+          "action": {
+            "type": "speak",
+            "text": "Giúp tôi đổi tư thế."
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "feelings",
+      "title": "Cảm giác",
+      "cells": [
+        {
+          "label": "Đau",
+          "icon": "🤕",
+          "action": {
+            "type": "navigate",
+            "board": "pain"
+          }
+        },
+        {
+          "label": "Khó thở",
+          "icon": "😮‍💨",
+          "action": {
+            "type": "speak",
+            "text": "Tôi khó thở."
+          }
+        },
+        {
+          "label": "Nóng",
+          "icon": "🥵",
+          "action": {
+            "type": "speak",
+            "text": "Tôi thấy nóng."
+          }
+        },
+        {
+          "label": "Lạnh",
+          "icon": "🥶",
+          "action": {
+            "type": "speak",
+            "text": "Tôi thấy lạnh."
+          }
+        },
+        {
+          "label": "Mệt",
+          "icon": "😴",
+          "action": {
+            "type": "speak",
+            "text": "Tôi mệt."
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pain",
+      "title": "Đau ở đâu?",
+      "cells": [
+        {
+          "label": "Đầu",
+          "action": {
+            "type": "speak",
+            "text": "Tôi đau đầu."
+          }
+        },
+        {
+          "label": "Ngực",
+          "action": {
+            "type": "speak",
+            "text": "Tôi đau ngực."
+          }
+        },
+        {
+          "label": "Bụng",
+          "action": {
+            "type": "speak",
+            "text": "Tôi đau bụng."
+          }
+        },
+        {
+          "label": "Lưng",
+          "action": {
+            "type": "speak",
+            "text": "Tôi đau lưng."
+          }
+        },
+        {
+          "label": "Tay chân",
+          "action": {
+            "type": "speak",
+            "text": "Tôi đau tay chân."
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "keyboard",
+      "title": "Bàn phím",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "a ă â b c",
+          "action": {
+            "type": "navigate",
+            "board": "kb1"
+          }
+        },
+        {
+          "label": "d đ e ê g",
+          "action": {
+            "type": "navigate",
+            "board": "kb2"
+          }
+        },
+        {
+          "label": "h i k l m",
+          "action": {
+            "type": "navigate",
+            "board": "kb3"
+          }
+        },
+        {
+          "label": "n o ô ơ p",
+          "action": {
+            "type": "navigate",
+            "board": "kb4"
+          }
+        },
+        {
+          "label": "Thêm…",
+          "icon": "➕",
+          "action": {
+            "type": "navigate",
+            "board": "kb_more"
+          }
+        },
+        {
+          "label": "Trang chính",
+          "icon": "🏠",
+          "action": {
+            "type": "home"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb_more",
+      "title": "Bàn phím (tiếp)",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "q r s t u",
+          "action": {
+            "type": "navigate",
+            "board": "kb5"
+          }
+        },
+        {
+          "label": "ư v x y ␣",
+          "action": {
+            "type": "navigate",
+            "board": "kb6"
+          }
+        },
+        {
+          "label": "Dấu thanh",
+          "icon": "´",
+          "action": {
+            "type": "navigate",
+            "board": "tones"
+          }
+        },
+        {
+          "label": "Xoá",
+          "icon": "⌫",
+          "action": {
+            "type": "backspace"
+          }
+        },
+        {
+          "label": "Đọc to",
+          "icon": "🔊",
+          "action": {
+            "type": "speak_message",
+            "clear_after": true
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb1",
+      "title": "Chọn chữ",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "a",
+          "action": {
+            "type": "append",
+            "text": "a",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "ă",
+          "action": {
+            "type": "append",
+            "text": "ă",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "â",
+          "action": {
+            "type": "append",
+            "text": "â",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "b",
+          "action": {
+            "type": "append",
+            "text": "b",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "c",
+          "action": {
+            "type": "append",
+            "text": "c",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb2",
+      "title": "Chọn chữ",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "d",
+          "action": {
+            "type": "append",
+            "text": "d",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "đ",
+          "action": {
+            "type": "append",
+            "text": "đ",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "e",
+          "action": {
+            "type": "append",
+            "text": "e",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "ê",
+          "action": {
+            "type": "append",
+            "text": "ê",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "g",
+          "action": {
+            "type": "append",
+            "text": "g",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb3",
+      "title": "Chọn chữ",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "h",
+          "action": {
+            "type": "append",
+            "text": "h",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "i",
+          "action": {
+            "type": "append",
+            "text": "i",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "k",
+          "action": {
+            "type": "append",
+            "text": "k",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "l",
+          "action": {
+            "type": "append",
+            "text": "l",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "m",
+          "action": {
+            "type": "append",
+            "text": "m",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb4",
+      "title": "Chọn chữ",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "n",
+          "action": {
+            "type": "append",
+            "text": "n",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "o",
+          "action": {
+            "type": "append",
+            "text": "o",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "ô",
+          "action": {
+            "type": "append",
+            "text": "ô",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "ơ",
+          "action": {
+            "type": "append",
+            "text": "ơ",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "p",
+          "action": {
+            "type": "append",
+            "text": "p",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb5",
+      "title": "Chọn chữ",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "q",
+          "action": {
+            "type": "append",
+            "text": "q",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "r",
+          "action": {
+            "type": "append",
+            "text": "r",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "s",
+          "action": {
+            "type": "append",
+            "text": "s",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "t",
+          "action": {
+            "type": "append",
+            "text": "t",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "u",
+          "action": {
+            "type": "append",
+            "text": "u",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kb6",
+      "title": "Chọn chữ",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "ư",
+          "action": {
+            "type": "append",
+            "text": "ư",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "v",
+          "action": {
+            "type": "append",
+            "text": "v",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "x",
+          "action": {
+            "type": "append",
+            "text": "x",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "y",
+          "action": {
+            "type": "append",
+            "text": "y",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "␣ Cách",
+          "action": {
+            "type": "append",
+            "text": " ",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tones",
+      "title": "Dấu thanh",
+      "show_message": true,
+      "cells": [
+        {
+          "label": "Sắc á",
+          "action": {
+            "type": "tone",
+            "tone": "sac",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Huyền à",
+          "action": {
+            "type": "tone",
+            "tone": "huyen",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Hỏi ả",
+          "action": {
+            "type": "tone",
+            "tone": "hoi",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Ngã ã",
+          "action": {
+            "type": "tone",
+            "tone": "nga",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Nặng ạ",
+          "action": {
+            "type": "tone",
+            "tone": "nang",
+            "return_to": "keyboard"
+          }
+        },
+        {
+          "label": "Quay lại",
+          "icon": "⬅️",
+          "action": {
+            "type": "back"
+          }
+        }
+      ]
+    }
+  ]
+}

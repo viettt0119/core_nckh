@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EyeGaze</string>
-    <string name="loading">Loading the gaze model…</string>
-    <string name="camera_permission_title">Camera access needed</string>
-    <string name="camera_permission_body">EyeGaze estimates where you look from the front camera. Frames are processed on this device only; the app has no network access.</string>
-    <string name="camera_permission_grant">Allow camera</string>
-    <string name="no_model_title">No gaze model installed</string>
-    <string name="no_model_body">Export a trained run with `eyegaze export --run runs/base --out models/base`, then build with -Peyegaze.bundle=models/base.\n\nDetails: %1$s</string>
-    <string name="failed_title">Something went wrong</string>
-    <string name="no_face">Face not visible — hold the phone at arm\'s length, face lit from the front.</string>
-    <string name="gaze_unreliable">Gaze estimate is unstable — keep your face in view and well lit.</string>
-    <string name="selected_cell">Selected: %1$d</string>
-    <string name="hint">Look at a cell, then close both eyes for about half a second to select it. Long-press for diagnostics.</string>
+    <string name="loading">Đang tải mô hình ánh mắt…</string>
+    <string name="camera_permission_title">Cần quyền dùng camera</string>
+    <string name="camera_permission_body">EyeGaze ước lượng nơi bạn nhìn bằng camera trước. Hình ảnh chỉ được xử lý trên máy này; ứng dụng không có quyền truy cập mạng.</string>
+    <string name="camera_permission_grant">Cho phép camera</string>
+    <string name="no_model_title">Chưa cài mô hình ánh mắt</string>
+    <string name="no_model_body">Xuất mô hình đã huấn luyện bằng `eyegaze export --run runs/base --out models/base`, rồi build với -Peyegaze.bundle=models/base.\n\nChi tiết: %1$s</string>
+    <string name="failed_title">Đã xảy ra lỗi</string>
+    <string name="no_face">Không thấy khuôn mặt — giữ điện thoại cách mặt khoảng một cánh tay, mặt đủ sáng.</string>
+    <string name="gaze_unreliable">Ánh mắt chưa ổn định — giữ mặt trong khung hình và đủ sáng.</string>
+    <string name="hint">Nhìn vào một ô, rồi nhắm cả hai mắt khoảng nửa giây để chọn. Nhấn giữ để xem thông số.</string>
+    <string name="message_placeholder">Tin nhắn…</string>
+    <string name="tts_missing">Máy chưa có giọng đọc tiếng Việt ngoại tuyến. Cài trong Cài đặt › Hệ thống › Ngôn ngữ › Chuyển văn bản thành giọng nói.</string>
+    <string name="tts_unavailable">Không dùng được bộ chuyển văn bản thành giọng nói trên máy này.</string>
 </resources>

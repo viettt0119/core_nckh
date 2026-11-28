@@ -37,6 +37,10 @@ tasks.test {
     // Golden fixtures are produced by the Python reference implementation (research/).
     inputs.dir(contractsDir).withPropertyName("contracts").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("eyegaze.contracts", contractsDir.asFile.absolutePath)
+    // The shipped communication boards are validated by the domain tests.
+    val boardsDir = rootProject.layout.projectDirectory.dir("app/src/main/assets/boards")
+    inputs.dir(boardsDir).withPropertyName("boards").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("eyegaze.boards", boardsDir.asFile.absolutePath)
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

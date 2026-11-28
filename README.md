@@ -1,6 +1,7 @@
 # EyeGaze — gaze selection on Android
 
-Look at a cell on the phone screen to select it, close your eyes briefly to confirm.
+Look at a cell on the phone screen to select it, close your eyes briefly to confirm — a Vietnamese
+communication board (AAC) that speaks phrases and typed messages, entirely offline.
 A research project covering the full loop: dataset preparation, model training, rigorous evaluation,
 on-device deployment (LiteRT) and a user study — all on-device, no network permission.
 
@@ -136,8 +137,8 @@ Details: [docs/architecture.md](docs/architecture.md) · [ADRs](docs/adr/) ·
 | M5 | Android `:core:domain`: preprocessing + calibration ports (golden parity), One Euro filter, cell selector, blink FSM, selection engine | done |
 | M6 | Android app: CameraX, MediaPipe + LiteRT adapters, verified model bundle, Board screen with diagnostics | done |
 | A1 | Predicted gaze uncertainty (`gaze_log_var`, model_io v2): σ-gated selection, σ-adaptive smoothing, σ-weighted calibration, uncertainty metrics | done |
-| AAC | Vietnamese communication boards with offline actions (speech, typing with tone marks) | next |
-| M7 | Calibration flow, profiles | next |
+| AAC | Vietnamese communication boards (3×2): offline speech, phrases, two-step keyboard with tone marks, validated board data | done |
+| M7 | Calibration flow (σ-weighted), profiles | next |
 | M8 | Evaluation mode + session export, laptop demo | |
 | M9 | Hardening, model card, results | |
 

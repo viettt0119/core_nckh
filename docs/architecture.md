@@ -115,6 +115,19 @@ ablation variant (e.g. 96 px eyes) runs without app code changes.
 MediaPipe runs in VIDEO rather than LIVE_STREAM mode: synchronous on the analysis thread, still tracking across
 frames, and with KEEP_ONLY_LATEST the camera drops frames while the pipeline is busy.
 
+## Communication boards (ADR-0012)
+
+```mermaid
+flowchart LR
+    SEL[GazeSelectionEngine<br/>selectedCell] --> S[AacSession<br/>board stack · message]
+    J[(assets/boards/vi.json<br/>validated: no dead ends,<br/>no broken links)] --> S
+    S -->|Speak| TTS[On-device TTS<br/>offline Vietnamese voice]
+    S -->|Confirm / Rejected| FB[Vibration + tone]
+    S -->|AacState| UI[Header: title + message<br/>3×2 cells: icon + label]
+```
+
+`VietnameseText.applyTone` puts tones on the last word (qu/gi, modified vowels, open/closed syllables).
+
 ## Per-frame pipeline (Android)
 
 ```mermaid

@@ -39,7 +39,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -47,7 +49,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.eyegaze.R
+import app.eyegaze.aac.SpeechStatus
 import app.eyegaze.camera.FrontCameraSource
+import app.eyegaze.domain.aac.AacAction
+import app.eyegaze.domain.aac.Cell
 import app.eyegaze.domain.interaction.BlinkPhase
 import kotlinx.coroutines.awaitCancellation
 import java.util.Locale
@@ -112,7 +117,6 @@ fun BoardRoute(viewModel: BoardViewModel = hiltViewModel()) {
 @Composable
 private fun Board(state: BoardUiState.Ready) {
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
-    val grid = state.info.grid
     val selection = state.frame?.selection
     val flash = remember { Animatable(0f) }
     LaunchedEffect(state.selectionCount) {
@@ -122,49 +126,39 @@ private fun Board(state: BoardUiState.Ready) {
         }
     }
     val primary = MaterialTheme.colorScheme.primary
-    val confirm = MaterialTheme.colorScheme.tertiary
+    val colors = MaterialTheme.colorScheme
+    val flashColor = if (state.lastSelectionAccepted) colors.tertiary else colors.error
+    val board = state.aac.board
+    val grid = state.info.grid
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.White)
             .pointerInput(Unit) { detectTapGestures(onLongPress = { showDiagnostics = !showDiagnostics }) },
     ) {
+        // Header and grid use the same split as CellGrid(top = HEADER_FRACTION), so drawn and gaze cells coincide.
         Column(Modifier.fillMaxSize()) {
-            for (row in 0 until grid.rows) {
-                Row(Modifier.fillMaxWidth().weight(1f)) {
-                    for (col in 0 until grid.cols) {
-                        val cell = row * grid.cols + col
-                        val hovered = selection?.hoverCell == cell
-                        val locked = selection?.lockedCell == cell
-                        val flashing = state.lastSelection == cell
-                        val background =
-                            when {
-                                flashing && flash.value > 0f -> confirm.copy(alpha = 0.25f + 0.6f * flash.value)
-                                hovered -> primary.copy(alpha = 0.22f)
-                                else -> Color(0xFFF4F6F9)
-                            }
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .padding(6.dp)
-                                .background(background, MaterialTheme.shapes.large)
-                                .border(
-                                    if (locked) 5.dp else 1.dp,
-                                    if (locked) primary else Color(0xFFD5DBE3),
-                                    MaterialTheme.shapes.large,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("${cell + 1}", fontSize = 48.sp, color = MaterialTheme.colorScheme.secondary)
-                            val closing = selection?.takeIf { locked && it.phase != BlinkPhase.TRACKING }
-                            if (closing != null) {
-                                CircularProgressIndicator(
-                                    progress = { closing.blinkProgress.toFloat() },
-                                    modifier = Modifier.size(120.dp),
-                                    strokeWidth = 8.dp,
-                                )
-                            }
+            Header(state, Modifier.fillMaxWidth().weight(HEADER_FRACTION.toFloat()))
+            Column(Modifier.fillMaxWidth().weight((1.0 - HEADER_FRACTION).toFloat())) {
+                for (row in 0 until grid.rows) {
+                    Row(Modifier.fillMaxWidth().weight(1f)) {
+                        for (col in 0 until grid.cols) {
+                            val index = row * grid.cols + col
+                            val cell = board.cells.getOrNull(index)
+                            CellView(
+                                cell = cell,
+                                hovered = selection?.hoverCell == index,
+                                locked = selection?.lockedCell == index,
+                                blinkProgress =
+                                    selection
+                                        ?.takeIf {
+                                            it.lockedCell == index &&
+                                                it.phase != BlinkPhase.TRACKING
+                                        }?.blinkProgress,
+                                flash = if (state.lastSelection == index) flash.value else 0f,
+                                flashColor = flashColor,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
                         }
                     }
                 }
@@ -189,17 +183,121 @@ private fun Board(state: BoardUiState.Ready) {
             Modifier.align(Alignment.BottomCenter).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (selection?.faceVisible == false) {
-                Banner(stringResource(R.string.no_face), MaterialTheme.colorScheme.error)
-            } else if (selection?.gazeReliable == false) {
-                Banner(stringResource(R.string.gaze_unreliable), MaterialTheme.colorScheme.error)
-            } else if (state.lastSelection != null) {
-                Banner(stringResource(R.string.selected_cell, state.lastSelection + 1), confirm)
-            } else {
-                Banner(stringResource(R.string.hint), MaterialTheme.colorScheme.secondary)
+            when {
+                selection?.faceVisible == false ->
+                    Banner(
+                        stringResource(R.string.no_face),
+                        MaterialTheme.colorScheme.error,
+                    )
+                selection?.gazeReliable == false ->
+                    Banner(
+                        stringResource(R.string.gaze_unreliable),
+                        MaterialTheme.colorScheme.error,
+                    )
             }
         }
         if (showDiagnostics) Diagnostics(state, Modifier.align(Alignment.TopStart))
+    }
+}
+
+@Composable
+private fun Header(
+    state: BoardUiState.Ready,
+    modifier: Modifier,
+) {
+    val aac = state.aac
+    Column(
+        modifier.background(MaterialTheme.colorScheme.secondary).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(aac.board.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (aac.board.showMessage || aac.message.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                aac.message.ifEmpty { stringResource(R.string.message_placeholder) },
+                color = if (aac.message.isEmpty()) Color(0x99FFFFFF) else Color.White,
+                fontSize = 26.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Color(0x33FFFFFF),
+                            MaterialTheme.shapes.small,
+                        ).padding(8.dp),
+            )
+        } else {
+            Text(stringResource(R.string.hint), color = Color(0xCCFFFFFF), fontSize = 14.sp, maxLines = 2)
+        }
+        when (state.speech) {
+            SpeechStatus.MISSING_VOICE ->
+                Text(
+                    stringResource(R.string.tts_missing),
+                    color = Color(0xFFFFD166),
+                    fontSize = 13.sp,
+                )
+            SpeechStatus.UNAVAILABLE ->
+                Text(
+                    stringResource(R.string.tts_unavailable),
+                    color = Color(0xFFFFD166),
+                    fontSize = 13.sp,
+                )
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun CellView(
+    cell: Cell?,
+    hovered: Boolean,
+    locked: Boolean,
+    blinkProgress: Double?,
+    flash: Float,
+    flashColor: Color,
+    modifier: Modifier,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val background =
+        when {
+            cell == null -> Color.Transparent
+            flash > 0f -> flashColor.copy(alpha = 0.25f + 0.6f * flash)
+            hovered -> primary.copy(alpha = 0.22f)
+            else -> Color(0xFFF4F6F9)
+        }
+    Box(modifier.padding(6.dp), contentAlignment = Alignment.Center) {
+        if (cell == null) return@Box
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(background, MaterialTheme.shapes.large)
+                .border(
+                    if (locked) 5.dp else 1.dp,
+                    if (locked) primary else Color(0xFFD5DBE3),
+                    MaterialTheme.shapes.large,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                cell.icon?.let { Text(it, fontSize = 44.sp) }
+                Text(
+                    cell.label + if (cell.action is AacAction.Navigate) " ›" else "",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.secondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+            if (blinkProgress != null) {
+                CircularProgressIndicator(
+                    progress = { blinkProgress.toFloat() },
+                    modifier = Modifier.size(132.dp),
+                    strokeWidth = 8.dp,
+                )
+            }
+        }
     }
 }
 
@@ -230,6 +328,7 @@ private fun Diagnostics(
                 String.format(Locale.US, "sigma %.2f cm · %s", sigma, label)
             },
             state.frame?.selection?.let { "phase ${it.phase} · hover ${it.hoverCell} · locked ${it.lockedCell}" },
+            "board ${state.aac.board.id} · speech ${state.speech}",
             "frame errors ${state.frameErrors}",
         )
     Column(modifier.padding(12.dp).background(Color(0xCC0B1F33), MaterialTheme.shapes.small).padding(10.dp)) {
