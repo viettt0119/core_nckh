@@ -3,7 +3,7 @@
 The exported graph takes **NHWC** float32 crops in ``[0, 1]`` (what the app's
 Preprocessor produces, no transposes on device) and has a named signature
 ``serving_default``: inputs ``right_eye, left_eye, face, geometry``; outputs
-``gaze_cm, embedding``. Names, not positional order, are the contract —
+``gaze_cm, gaze_log_var, embedding`` (contracts/model_io.v2.json). Names, not positional order, are the contract —
 converters are free to reorder tensors.
 """
 
@@ -23,7 +23,7 @@ from eyegaze.domain.spec import PreprocessSpec
 
 SIGNATURE = "serving_default"
 INPUT_NAMES = ("right_eye", "left_eye", "face", "geometry")
-OUTPUT_NAMES = ("gaze_cm", "embedding")
+OUTPUT_NAMES = ("gaze_cm", "gaze_log_var", "embedding")
 
 Float32Array = NDArray[np.float32]
 
@@ -40,10 +40,10 @@ class NhwcGazeModel(nn.Module):
         self.model = model
 
     def forward(self, right_eye: Tensor, left_eye: Tensor, face: Tensor, geometry: Tensor) -> dict[str, Tensor]:
-        gaze, embedding = self.model(
+        out = self.model(
             right_eye.permute(0, 3, 1, 2), left_eye.permute(0, 3, 1, 2), face.permute(0, 3, 1, 2), geometry
         )
-        return {"gaze_cm": gaze, "embedding": embedding}
+        return {"gaze_cm": out.gaze_cm, "gaze_log_var": out.log_var, "embedding": out.embedding}
 
 
 def sample_inputs(spec: PreprocessSpec, seed: int = 0) -> dict[str, Tensor]:
@@ -70,6 +70,13 @@ def export_litert(model: EyeGazeNet, spec: PreprocessSpec, path: Path) -> None:
     tmp = path.with_suffix(".tflite.tmp")
     edge.export(str(tmp))
     tmp.replace(path)
+
+
+@dataclass(frozen=True, slots=True)
+class LiteRtOutput:
+    gaze_cm: Float32Array  # (2,)
+    log_var: Float32Array  # (2,)
+    embedding: Float32Array  # (D,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,12 +115,16 @@ class LiteRtRunner:
 
     def run(
         self, right_eye: Float32Array, left_eye: Float32Array, face: Float32Array, geometry: Float32Array
-    ) -> tuple[Float32Array, Float32Array]:
-        """Inputs without batch axis (HWC crops, 17-vector); returns ``(gaze_cm[2], embedding[D])``."""
+    ) -> LiteRtOutput:
+        """Inputs without batch axis (HWC crops, 17-vector)."""
         out = self._runner(
             right_eye=np.ascontiguousarray(right_eye[None], dtype=np.float32),
             left_eye=np.ascontiguousarray(left_eye[None], dtype=np.float32),
             face=np.ascontiguousarray(face[None], dtype=np.float32),
             geometry=np.ascontiguousarray(geometry[None], dtype=np.float32),
         )
-        return np.asarray(out["gaze_cm"][0], dtype=np.float32), np.asarray(out["embedding"][0], dtype=np.float32)
+        return LiteRtOutput(
+            gaze_cm=np.asarray(out["gaze_cm"][0], dtype=np.float32),
+            log_var=np.asarray(out["gaze_log_var"][0], dtype=np.float32),
+            embedding=np.asarray(out["embedding"][0], dtype=np.float32),
+        )

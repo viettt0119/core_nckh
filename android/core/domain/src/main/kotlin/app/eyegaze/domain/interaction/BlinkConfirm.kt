@@ -119,12 +119,16 @@ public class BlinkFsm(
     }
 }
 
-/** Per-frame input to the selection engine; [gaze] is null when no face is visible. */
+/**
+ * Per-frame input to the selection engine; [gaze] is null when no face is visible.
+ * [reliable] is false when the model's own uncertainty says this gaze estimate cannot be trusted.
+ */
 public data class FrameSignal(
     val timeMs: Long,
     val gaze: ScreenPoint?,
     val blinkLeft: Double,
     val blinkRight: Double,
+    val reliable: Boolean = true,
 )
 
 public data class SelectionState(
@@ -135,20 +139,26 @@ public data class SelectionState(
     /** Non-null on exactly the frame a selection is confirmed. */
     val selectedCell: Int?,
     val faceVisible: Boolean,
+    val gazeReliable: Boolean = true,
 )
 
 /**
  * Look-to-select, blink-to-confirm. Gaze only moves the hover while the eyes are open; when a closure starts,
  * the cell hovered [lookbackMs] earlier is locked (gaze drifts as the eyelids drop) and selected if the blink
  * turns out to be deliberate.
+ *
+ * Unreliable frames (high predicted σ) never move the hover; if the estimate stays unreliable for
+ * [staleHoverMs], the hover is cleared so a blink cannot select a cell the user may no longer be looking at.
  */
 public class GazeSelectionEngine(
     public val grid: CellGrid,
     private val selector: CellSelector = CellSelector(),
     private val blink: BlinkFsm = BlinkFsm(),
     private val lookbackMs: Long = 100,
+    private val staleHoverMs: Long = 1_000,
 ) {
     private var lockedCell: Int? = null
+    private var unreliableSince: Long? = null
 
     public fun onFrame(signal: FrameSignal): SelectionState {
         val gaze = signal.gaze
@@ -157,8 +167,14 @@ public class GazeSelectionEngine(
             return SelectionState(null, BlinkPhase.TRACKING, 0.0, null, null, faceVisible = false)
         }
         val event = blink.update(signal.blinkLeft, signal.blinkRight, signal.timeMs)
-        if (!blink.isEyesClosed && (blink.phase == BlinkPhase.TRACKING || blink.phase == BlinkPhase.COOLDOWN)) {
-            selector.update(grid.cellAt(gaze), signal.timeMs)
+        val eyesOpenAndTracking =
+            !blink.isEyesClosed && (blink.phase == BlinkPhase.TRACKING || blink.phase == BlinkPhase.COOLDOWN)
+        if (signal.reliable) {
+            unreliableSince = null
+            if (eyesOpenAndTracking) selector.update(grid.cellAt(gaze), signal.timeMs)
+        } else if (eyesOpenAndTracking) {
+            val since = unreliableSince ?: signal.timeMs.also { unreliableSince = it }
+            if (signal.timeMs - since >= staleHoverMs) selector.reset()
         }
         var selected: Int? = null
         when (event) {
@@ -176,6 +192,7 @@ public class GazeSelectionEngine(
             lockedCell = lockedCell,
             selectedCell = selected,
             faceVisible = true,
+            gazeReliable = signal.reliable,
         )
     }
 
@@ -183,5 +200,6 @@ public class GazeSelectionEngine(
         selector.reset()
         blink.reset()
         lockedCell = null
+        unreliableSince = null
     }
 }

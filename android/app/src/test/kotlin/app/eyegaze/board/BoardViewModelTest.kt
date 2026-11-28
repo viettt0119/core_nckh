@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class BoardViewModelTest {
     private val frame = CameraFrame(RgbImage(1, 1, ByteArray(3)), 0)
-    private val info = RuntimeInfo("base", 3, "CPU", "ab".repeat(32), CellGrid(3, 2))
+    private val info = RuntimeInfo("base", 3, "CPU", "ab".repeat(32), CellGrid(3, 2), pxPerCm = 157.0)
 
     private class FakeRuntime(
         override val info: RuntimeInfo,
@@ -43,6 +43,7 @@ class BoardViewModelTest {
         GazeFrameResult(
             gaze = null,
             rawGaze = null,
+            sigmaCm = 1.2,
             pose = null,
             selection = SelectionState(1, BlinkPhase.TRACKING, 0.0, null, selected, faceVisible = true),
             metrics = PipelineMetrics(30.0, 10.0, 5.0, 16.0),

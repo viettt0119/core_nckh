@@ -17,13 +17,13 @@ import java.nio.ByteOrder
 public enum class Accelerator { GPU, CPU }
 
 /**
- * Signature contract of `contracts/model_io.v1.json`. Tensors are bound by name, never by index:
+ * Signature contract of `contracts/model_io.v2.json`. Tensors are bound by name, never by index:
  * converters are free to reorder them.
  */
 public object GazeSignature {
     public const val KEY: String = "serving_default"
     public val INPUTS: Set<String> = setOf("right_eye", "left_eye", "face", "geometry")
-    public val OUTPUTS: Set<String> = setOf("gaze_cm", "embedding")
+    public val OUTPUTS: Set<String> = setOf("gaze_cm", "gaze_log_var", "embedding")
 
     /** Returns a description of every violation; empty means the model honours the contract. */
     public fun violations(
@@ -63,6 +63,7 @@ public class LiteRtGazeModel private constructor(
     private val face = floatBuffer(spec.face.size * spec.face.size * 3)
     private val geometry = floatBuffer(spec.geometry.dim)
     private val gazeOut = floatBuffer(2)
+    private val logVarOut = floatBuffer(2)
     private val embeddingOut = floatBuffer(embeddingDim)
 
     override fun predict(inputs: ModelInputs): GazePrediction {
@@ -70,18 +71,21 @@ public class LiteRtGazeModel private constructor(
         fill(leftEye, inputs.leftEye)
         fill(face, inputs.face)
         fill(geometry, inputs.geometry)
-        gazeOut.rewind()
-        embeddingOut.rewind()
+        for (out in listOf(gazeOut, logVarOut, embeddingOut)) out.rewind()
         interpreter.runSignature(
             mapOf("right_eye" to rightEye, "left_eye" to leftEye, "face" to face, "geometry" to geometry),
-            mapOf("gaze_cm" to gazeOut, "embedding" to embeddingOut),
+            mapOf("gaze_cm" to gazeOut, "gaze_log_var" to logVarOut, "embedding" to embeddingOut),
             GazeSignature.KEY,
         )
-        gazeOut.rewind()
-        embeddingOut.rewind()
+        for (out in listOf(gazeOut, logVarOut, embeddingOut)) out.rewind()
         val g = gazeOut.asFloatBuffer()
+        val lv = logVarOut.asFloatBuffer()
         val embedding = FloatArray(embeddingDim).also { embeddingOut.asFloatBuffer().get(it) }
-        return GazePrediction(GazeCm(g.get(0).toDouble(), g.get(1).toDouble()), embedding)
+        return GazePrediction(
+            GazeCm(g.get(0).toDouble(), g.get(1).toDouble()),
+            doubleArrayOf(lv.get(0).toDouble(), lv.get(1).toDouble()),
+            embedding,
+        )
     }
 
     override fun close() {
@@ -144,7 +148,7 @@ public class LiteRtGazeModel private constructor(
             if (problems.isNotEmpty()) {
                 interpreter.close()
                 gpu?.close()
-                throw ModelLoadException("Model violates contracts/model_io.v1.json: ${problems.joinToString("; ")}")
+                throw ModelLoadException("Model violates contracts/model_io.v2.json: ${problems.joinToString("; ")}")
             }
             return LiteRtGazeModel(interpreter, gpu, spec, embeddingDim, accelerator)
         }

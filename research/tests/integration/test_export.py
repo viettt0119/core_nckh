@@ -22,9 +22,11 @@ def test_nhwc_wrapper_matches_channels_first_model() -> None:
     model = EyeGazeNet(ModelConfig(width=0.5)).eval()
     kw = sample_inputs(SPEC)
     out = NhwcGazeModel(model)(**kw)
-    gaze, emb = model(*(kw[k].permute(0, 3, 1, 2) for k in ("right_eye", "left_eye", "face")), kw["geometry"])
-    torch.testing.assert_close(out["gaze_cm"], gaze)
-    torch.testing.assert_close(out["embedding"], emb)
+    ref = model(*(kw[k].permute(0, 3, 1, 2) for k in ("right_eye", "left_eye", "face")), kw["geometry"])
+    assert set(out) == {"gaze_cm", "gaze_log_var", "embedding"}
+    torch.testing.assert_close(out["gaze_cm"], ref.gaze_cm)
+    torch.testing.assert_close(out["gaze_log_var"], ref.log_var)
+    torch.testing.assert_close(out["embedding"], ref.embedding)
 
 
 # --------------------------------------------------------------------------- requires the [export] extra
@@ -57,7 +59,8 @@ def test_export_bundle_parity_and_verification(run_dir: Path, tmp_path: Path) ->
         assert (out / name).is_file()
     card = result.card
     assert [p.source for p in card.parity] == ["random", "test_frames"]
-    assert all(p.max_abs_gaze_cm < 1e-3 for p in card.parity)
+    assert all(p.max_abs_gaze_cm < 1e-3 and p.max_abs_log_var < 1e-3 for p in card.parity)
+    assert card.model_io_version == 2
     assert card.embedding_dim == 16
     assert card.source_epoch == 1
     assert verify_bundle(out) == card
@@ -77,7 +80,7 @@ def test_contract_violation_aborts_export(run_dir: Path, tmp_path: Path, monkeyp
     from eyegaze.contracts import load_model_io
 
     contract = load_model_io()
-    broken = contract.model_copy(update={"outputs": [*contract.outputs[:1]]})  # pretends "embedding" is not allowed
+    broken = contract.model_copy(update={"outputs": [*contract.outputs[:2]]})  # pretends "embedding" is not allowed
     monkeypatch.setattr(export_module, "load_model_io", lambda: broken)
     with pytest.raises(LiteRtExportError, match="unexpected output 'embedding'"):
         export_module.export_run(run_dir, tmp_path / "bundle", parity_samples=2)
@@ -118,6 +121,7 @@ def test_committed_golden_model_outputs_are_reproducible() -> None:
             size = int(np.prod(shape))
             crops.append(flat[offset : offset + size].reshape(shape))
             offset += size
-        gaze, emb = runner.run(*crops, np.array(meta["expected"]["geometry"], dtype=np.float32))
-        np.testing.assert_allclose(gaze, outputs["gaze_cm"], atol=1e-5)
-        np.testing.assert_allclose(emb, outputs["embedding"], atol=1e-5)
+        out = runner.run(*crops, np.array(meta["expected"]["geometry"], dtype=np.float32))
+        np.testing.assert_allclose(out.gaze_cm, outputs["gaze_cm"], atol=1e-5)
+        np.testing.assert_allclose(out.log_var, outputs["gaze_log_var"], atol=1e-5)
+        np.testing.assert_allclose(out.embedding, outputs["embedding"], atol=1e-5)

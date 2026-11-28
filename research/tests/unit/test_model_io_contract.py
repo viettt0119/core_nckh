@@ -24,14 +24,15 @@ def _good_io() -> tuple[dict[str, tuple[tuple[int, ...], str]], dict[str, tuple[
         "face": ((1, f, f, 3), "float32"),
         "geometry": ((1, 17), "float32"),
     }
-    outputs = {"gaze_cm": ((1, 2), "float32"), "embedding": ((1, 64), "float32")}
+    outputs = {"gaze_cm": ((1, 2), "float32"), "gaze_log_var": ((1, 2), "float32"), "embedding": ((1, 64), "float32")}
     return inputs, outputs
 
 
 def test_contract_file_loads() -> None:
     assert CONTRACT.signature == "serving_default"
     assert [t.name for t in CONTRACT.inputs] == ["right_eye", "left_eye", "face", "geometry"]
-    assert [t.name for t in CONTRACT.outputs] == ["gaze_cm", "embedding"]
+    assert CONTRACT.version == 2
+    assert [t.name for t in CONTRACT.outputs] == ["gaze_cm", "gaze_log_var", "embedding"]
 
 
 def test_resolve_shape_substitutes_symbols() -> None:
@@ -67,7 +68,7 @@ def test_model_card_roundtrip_and_strictness() -> None:
         precision="fp32",
         spec_file="s.json",
         spec_sha256="b" * 64,
-        model_io_version=1,
+        model_io_version=2,
         embedding_dim=64,
         parameters=1,
         source_run="base",
@@ -78,7 +79,16 @@ def test_model_card_roundtrip_and_strictness() -> None:
         train_config={},
         validation={},
         test_metrics=None,
-        parity=[ParityReport(source="random", samples=1, max_abs_gaze_cm=0, mean_abs_gaze_cm=0, max_abs_embedding=0)],
+        parity=[
+            ParityReport(
+                source="random",
+                samples=1,
+                max_abs_gaze_cm=0,
+                mean_abs_gaze_cm=0,
+                max_abs_log_var=0,
+                max_abs_embedding=0,
+            )
+        ],
     )
     assert ModelCard.model_validate_json(card.model_dump_json()) == card
     with pytest.raises(ValueError, match="unknown"):

@@ -80,7 +80,7 @@ flowchart LR
 flowchart LR
     CK[(best.pt)] --> W[NhwcGazeModel<br/>NHWC in · named outputs]
     W -->|litert-torch| TF[gaze_model.tflite]
-    TF --> IO{model_io.v1.json<br/>names · shapes · dtypes}
+    TF --> IO{model_io.v2.json<br/>names · shapes · dtypes}
     TF --> PAR{parity vs PyTorch<br/>random + real test frames<br/>≤ 1e-3 cm}
     IO & PAR -->|all pass| B[(bundle: tflite + preprocess_spec.json + model_card.json)]
     REF[Python reference<br/>domain/preprocess, calibration, geometry] -->|eyegaze golden| G[(contracts/golden<br/>6 face cases · calibration · screen geometry · golden model)]
@@ -133,7 +133,7 @@ sequenceDiagram
         Pre-->>Sel: FaceLost → reset
     else face
         Pre->>M: eyes, face (NHWC float32), geometry[17]
-        M-->>Cal: gaze_cm[2], embedding[D]
+        M-->>Cal: gaze_cm[2], gaze_log_var[2], embedding[D]
         Cal-->>F: screen_xy
         F-->>Sel: smoothed_xy
         LM-->>Sel: eyeBlinkLeft/Right
@@ -186,5 +186,5 @@ sequenceDiagram
 
 * [`contracts/preprocess_spec.v1.json`](../contracts/preprocess_spec.v1.json) — crop geometry, sampler, geometry-vector layout.
   Its SHA-256 is the model ↔ app compatibility key.
-* `contracts/model_io.v1.json` — tensor names/shapes/layouts (added with the exporter).
+* `contracts/model_io.v2.json` — tensor names/shapes/layouts; v2 adds `gaze_log_var` (ADR-0011).
 * `contracts/golden/` — frames + landmarks + expected tensors for cross-language parity tests.

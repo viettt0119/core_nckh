@@ -27,6 +27,8 @@ data class RuntimeInfo(
     val accelerator: String,
     val specSha256: String,
     val grid: CellGrid,
+    /** Screen pixels per cm, to draw the predicted uncertainty at its physical size. */
+    val pxPerCm: Double,
 )
 
 /** A running gaze pipeline. [process] is called from the camera thread; [close] from the main thread. */
@@ -96,6 +98,7 @@ private class PipelineRuntime(
             model.accelerator.name,
             bundle.card.specSha256,
             grid,
+            (screen.pxPerCmX + screen.pxPerCmY) / 2.0,
         )
 
     override fun process(frame: CameraFrame): GazeFrameResult =

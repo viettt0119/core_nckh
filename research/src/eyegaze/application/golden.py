@@ -30,14 +30,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 from eyegaze.contracts import DEFAULT_SPEC_PATH, load_spec, spec_hash
-from eyegaze.domain.calibration import DEFAULT_LAMBDAS, fit_ridge
+from eyegaze.domain.calibration import DEFAULT_LAMBDAS, fit_ridge, inverse_variance_weights
 from eyegaze.domain.geometry import ScreenGeometry
 from eyegaze.domain.keypoints import FaceKeypoints, keypoints_from_observation
 from eyegaze.domain.observation import FaceObservation, HeadPose, rotation_from_head_pose
 from eyegaze.domain.preprocess import CropTransform, crop_transforms, extract_inputs
 from eyegaze.domain.spec import MEDIAPIPE_LANDMARK_COUNT, PreprocessSpec
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 CROP_ORDER = ("right_eye", "left_eye", "face")
 
 
@@ -215,6 +215,10 @@ def write_calibration(out_dir: Path) -> None:
     groups = np.repeat(np.arange(n_targets), per_target)
     model = fit_ridge(x, y, groups)
     probes = rng.normal(size=(5, dim))
+    # Weighted variant (ADR-0011): per-frame log-variances → inverse-variance weights → weighted fit.
+    log_var = rng.uniform(-3.0, 3.0, size=(len(x), 2))
+    sample_weights = inverse_variance_weights(log_var)
+    weighted = fit_ridge(x, y, groups, sample_weights=sample_weights)
     _dump(
         out_dir / "calibration.json",
         {
@@ -230,6 +234,18 @@ def write_calibration(out_dir: Path) -> None:
                 "weights": model.weights.tolist(),
                 "probes": probes.tolist(),
                 "predictions": model.predict(probes).tolist(),
+            },
+            "weighted": {
+                "log_var": log_var.tolist(),
+                "expected_sample_weights": sample_weights.tolist(),
+                "expected": {
+                    "lambda": weighted.lam,
+                    "cv_error": weighted.cv_error,
+                    "feature_mean": weighted.feature_mean.tolist(),
+                    "feature_std": weighted.feature_std.tolist(),
+                    "weights": weighted.weights.tolist(),
+                    "predictions": weighted.predict(probes).tolist(),
+                },
             },
         },
     )
@@ -298,7 +314,11 @@ def generate_golden_model(
     runner = LiteRtRunner(model_path)
     expected = {}
     for name, art in artifacts.items():
-        gaze, emb = runner.run(*art.crops, art.geometry)
-        expected[name] = {"gaze_cm": gaze.astype(np.float64).tolist(), "embedding": emb.astype(np.float64).tolist()}
+        out = runner.run(*art.crops, art.geometry)
+        expected[name] = {
+            "gaze_cm": out.gaze_cm.astype(np.float64).tolist(),
+            "gaze_log_var": out.log_var.astype(np.float64).tolist(),
+            "embedding": out.embedding.astype(np.float64).tolist(),
+        }
     payload = {"model_file": model_path.name, "embedding_dim": 16, "cases": expected}
     _dump(out_dir / "golden_model_expected.json", payload)

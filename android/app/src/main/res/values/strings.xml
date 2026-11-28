@@ -9,6 +9,7 @@
     <string name="no_model_body">Export a trained run with `eyegaze export --run runs/base --out models/base`, then build with -Peyegaze.bundle=models/base.\n\nDetails: %1$s</string>
     <string name="failed_title">Something went wrong</string>
     <string name="no_face">Face not visible — hold the phone at arm\'s length, face lit from the front.</string>
+    <string name="gaze_unreliable">Gaze estimate is unstable — keep your face in view and well lit.</string>
     <string name="selected_cell">Selected: %1$d</string>
     <string name="hint">Look at a cell, then close both eyes for about half a second to select it. Long-press for diagnostics.</string>
 </resources>

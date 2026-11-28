@@ -31,12 +31,17 @@ public class OneEuroFilter(
         initialized = false
     }
 
-    /** Filters [value] observed at [timeNanos]; non-increasing timestamps return the previous output. */
+    /**
+     * Filters [value] observed at [timeNanos]; non-increasing timestamps return the previous output.
+     * [cutoffScale] in (0, 1] lowers the cutoff for unreliable samples (smoother, i.e. trusted less).
+     */
     public fun filter(
         value: Double,
         timeNanos: Long,
+        cutoffScale: Double = 1.0,
     ): Double {
         require(value.isFinite()) { "value must be finite" }
+        require(cutoffScale > 0.0 && cutoffScale <= 1.0) { "cutoffScale must be in (0, 1]" }
         if (!initialized) {
             initialized = true
             lastTimeNanos = timeNanos
@@ -48,7 +53,7 @@ public class OneEuroFilter(
         if (dt <= 0.0) return lastValue
         val derivative = (value - lastValue) / dt
         val smoothedDerivative = lerp(lastDerivative, derivative, alpha(dCutoff, dt))
-        val cutoff = minCutoff + beta * abs(smoothedDerivative)
+        val cutoff = (minCutoff + beta * abs(smoothedDerivative)) * cutoffScale
         val result = lerp(lastValue, value, alpha(cutoff, dt))
         lastTimeNanos = timeNanos
         lastValue = result
@@ -83,7 +88,8 @@ public class PointFilter(
     public fun filter(
         point: ScreenPoint,
         timeNanos: Long,
-    ): ScreenPoint = ScreenPoint(fx.filter(point.x, timeNanos), fy.filter(point.y, timeNanos))
+        cutoffScale: Double = 1.0,
+    ): ScreenPoint = ScreenPoint(fx.filter(point.x, timeNanos, cutoffScale), fy.filter(point.y, timeNanos, cutoffScale))
 
     public fun reset() {
         fx.reset()

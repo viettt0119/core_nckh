@@ -27,7 +27,7 @@ private class FixedModel(
 
     override fun predict(inputs: ModelInputs): GazePrediction {
         lastInputs = inputs
-        return GazePrediction(gaze, floatArrayOf(1f, 2f, 3f, 4f))
+        return GazePrediction(gaze, doubleArrayOf(0.0, 0.0), floatArrayOf(1f, 2f, 3f, 4f))
     }
 }
 
@@ -77,7 +77,7 @@ class GazeEstimatorTest {
     @Test
     fun `calibration features layout and calibrated mapping`() {
         val pose = HeadPose(0.1, 0.2, 0.3)
-        val prediction = GazePrediction(GazeCm(1.5, -4.0), floatArrayOf(9f, 8f))
+        val prediction = GazePrediction(GazeCm(1.5, -4.0), doubleArrayOf(0.0, 0.0), floatArrayOf(9f, 8f))
         assertContentEquals(doubleArrayOf(9.0, 8.0, 1.5, -4.0, 0.1, 0.2, 0.3), calibrationFeatures(prediction, pose))
 
         // Identity-like calibration: screen = (gaze_x / 10 + 0.5, -gaze_y / 20) learned from 9 targets.
@@ -89,14 +89,19 @@ class GazeEstimatorTest {
             val gx = rnd.nextDouble(-4.0, 4.0)
             val gy = rnd.nextDouble(-12.0, -1.0)
             repeat(6) {
-                val p = GazePrediction(GazeCm(gx + rnd.nextDouble(-0.01, 0.01), gy), floatArrayOf(rnd.nextFloat(), rnd.nextFloat()))
+                val p =
+                    GazePrediction(
+                        GazeCm(gx + rnd.nextDouble(-0.01, 0.01), gy),
+                        doubleArrayOf(0.0, 0.0),
+                        floatArrayOf(rnd.nextFloat(), rnd.nextFloat()),
+                    )
                 features += calibrationFeatures(p, pose)
                 targets += doubleArrayOf(gx / 10 + 0.5, -gy / 20)
                 groups += g
             }
         }
         val mapper = CalibratedMapper(RidgeCalibrator.fit(features, targets, groups.toIntArray()))
-        val mapped = mapper.map(GazePrediction(GazeCm(2.0, -6.0), floatArrayOf(0.5f, 0.5f)), pose)
+        val mapped = mapper.map(GazePrediction(GazeCm(2.0, -6.0), doubleArrayOf(0.0, 0.0), floatArrayOf(0.5f, 0.5f)), pose)
         assertEquals(0.7, mapped.x, 0.02)
         assertEquals(0.3, mapped.y, 0.02)
     }

@@ -51,6 +51,7 @@ class ModelConfig(_Strict):
     use_face: bool = True
     geometry: GeometryFeatures = GeometryFeatures.FULL
     dropout: float = Field(default=0.1, ge=0.0, lt=1.0)
+    uncertainty_detach: bool = True  # ADR-0011: variance head cannot alter the gaze features
 
 
 class AugmentConfig(_Strict):
@@ -82,6 +83,7 @@ class OptimConfig(_Strict):
     warmup_epochs: float = Field(default=1.0, ge=0.0)
     grad_clip: float = Field(default=5.0, gt=0.0)
     patience: int = Field(default=6, ge=1)  # early stopping on val subject-mean error
+    uncertainty_weight: float = Field(default=0.1, ge=0.0, le=10.0)  # weight of the Gaussian NLL term
     amp: bool = True
 
 

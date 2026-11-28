@@ -1,6 +1,7 @@
 package app.eyegaze.domain.calibration
 
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -52,11 +53,16 @@ public object RidgeCalibrator {
     public const val MIN_TARGET_GROUPS: Int = 3
     private const val STD_FLOOR = 1e-6
 
+    /**
+     * Fits the calibration model. [sampleWeights] (e.g. [inverseVarianceWeights]) weight the fit; the CV error
+     * stays an unweighted mean Euclidean error — an honest estimate of what the user will experience.
+     */
     public fun fit(
         features: List<DoubleArray>,
         targets: List<DoubleArray>,
         groups: IntArray,
         lambdas: List<Double> = DEFAULT_LAMBDAS,
+        sampleWeights: DoubleArray? = null,
     ): RidgeModel {
         if (features.size != targets.size || features.size != groups.size) {
             throw CalibrationException(
@@ -75,6 +81,7 @@ public object RidgeCalibrator {
             throw CalibrationException("features and targets must be finite")
         }
         if (lambdas.isEmpty() || lambdas.any { it <= 0 }) throw CalibrationException("lambdas must be positive")
+        val w = normalizedWeights(sampleWeights, features.size)
         val uniqueGroups = groups.distinct().sorted()
         if (uniqueGroups.size < MIN_TARGET_GROUPS) {
             throw CalibrationException(
@@ -89,11 +96,11 @@ public object RidgeCalibrator {
             for (heldOut in uniqueGroups) {
                 val train = groups.indices.filter { groups[it] != heldOut }
                 val test = groups.indices.filter { groups[it] == heldOut }
-                val (mean, std) = standardize(features, train)
-                val w = solve(features, targets, train, mean, std, lam)
+                val (mean, std) = standardize(features, train, w)
+                val beta = solve(features, targets, train, mean, std, lam, w)
                 var errSum = 0.0
                 for (i in test) {
-                    val p = predictRaw(features[i], mean, std, w)
+                    val p = predictRaw(features[i], mean, std, beta)
                     var sq = 0.0
                     for (k in 0 until t) sq += (p[k] - targets[i][k]) * (p[k] - targets[i][k])
                     errSum += sqrt(sq)
@@ -107,21 +114,70 @@ public object RidgeCalibrator {
             }
         }
         val all = groups.indices.toList()
-        val (mean, std) = standardize(features, all)
-        return RidgeModel(mean, std, solve(features, targets, all, mean, std, bestLambda), bestLambda, bestError)
+        val (mean, std) = standardize(features, all, w)
+        return RidgeModel(mean, std, solve(features, targets, all, mean, std, bestLambda, w), bestLambda, bestError)
+    }
+
+    /**
+     * Per-sample weights ∝ 1/σ² from predicted log-variances, clipped to [maxRatio]× around the median and
+     * normalized to mean 1 (port of `inverse_variance_weights`). Clipping stops a few over-confident frames
+     * from dominating the fit.
+     */
+    public fun inverseVarianceWeights(
+        logVars: List<DoubleArray>,
+        maxRatio: Double = 10.0,
+    ): DoubleArray {
+        if (maxRatio < 1.0) throw CalibrationException("maxRatio must be >= 1")
+        if (logVars.isEmpty()) throw CalibrationException("No log-variances")
+        val inv = DoubleArray(logVars.size) { i -> 1.0 / logVars[i].map { exp(it) }.average() }
+        val sorted = inv.sorted()
+        val median =
+            if (sorted.size % 2 ==
+                1
+            ) {
+                sorted[sorted.size / 2]
+            } else {
+                (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
+            }
+        val clipped = DoubleArray(inv.size) { inv[it].coerceIn(median / maxRatio, median * maxRatio) }
+        val mean = clipped.average()
+        return DoubleArray(clipped.size) { clipped[it] / mean }
+    }
+
+    private fun normalizedWeights(
+        sampleWeights: DoubleArray?,
+        n: Int,
+    ): DoubleArray {
+        if (sampleWeights == null) return DoubleArray(n) { 1.0 }
+        if (sampleWeights.size !=
+            n
+        ) {
+            throw CalibrationException("sampleWeights must have $n entries, got ${sampleWeights.size}")
+        }
+        if (sampleWeights.any {
+                !it.isFinite() || it <= 0.0
+            }
+        ) {
+            throw CalibrationException("sampleWeights must be finite and positive")
+        }
+        val mean = sampleWeights.average() // mean 1 keeps λ on the same scale as the unweighted fit
+        return DoubleArray(n) { sampleWeights[it] / mean }
     }
 
     private fun standardize(
         x: List<DoubleArray>,
         rows: List<Int>,
+        w: DoubleArray,
     ): Pair<DoubleArray, DoubleArray> {
         val d = x[0].size
+        var total = 0.0
+        for (i in rows) total += w[i]
         val mean = DoubleArray(d)
-        for (i in rows) for (j in 0 until d) mean[j] += x[i][j]
-        for (j in 0 until d) mean[j] /= rows.size
+        for (i in rows) for (j in 0 until d) mean[j] += w[i] * x[i][j]
+        for (j in 0 until d) mean[j] /= total
         val std = DoubleArray(d)
-        for (i in rows) for (j in 0 until d) std[j] += (x[i][j] - mean[j]) * (x[i][j] - mean[j])
-        for (j in 0 until d) std[j] = max(sqrt(std[j] / rows.size), STD_FLOOR) // population std, as numpy
+        for (i in rows) for (j in 0 until d) std[j] += w[i] * (x[i][j] - mean[j]) * (x[i][j] - mean[j])
+        for (j in 0 until d) std[j] = max(sqrt(std[j] / total), STD_FLOOR) // weighted population std
         return mean to std
     }
 
@@ -141,7 +197,7 @@ public object RidgeCalibrator {
         return out
     }
 
-    /** Solves (XᵀX + λI′) W = XᵀY on standardized features with a bias column; I′ leaves the bias unpenalized. */
+    /** Solves (XᵀWX + λI′) B = XᵀWY on standardized features with a bias column; I′ leaves the bias unpenalized. */
     private fun solve(
         x: List<DoubleArray>,
         y: List<DoubleArray>,
@@ -149,6 +205,7 @@ public object RidgeCalibrator {
         mean: DoubleArray,
         std: DoubleArray,
         lambda: Double,
+        w: DoubleArray,
     ): Array<DoubleArray> {
         val d = x[0].size
         val n = d + 1
@@ -159,9 +216,10 @@ public object RidgeCalibrator {
         for (i in rows) {
             for (j in 0 until d) z[j] = (x[i][j] - mean[j]) / std[j]
             z[d] = 1.0
+            val wi = w[i]
             for (a in 0 until n) {
-                for (b in 0 until n) gram[a][b] += z[a] * z[b]
-                for (k in 0 until t) rhs[a][k] += z[a] * y[i][k]
+                for (b in 0 until n) gram[a][b] += wi * z[a] * z[b]
+                for (k in 0 until t) rhs[a][k] += wi * z[a] * y[i][k]
             }
         }
         for (j in 0 until d) gram[j][j] += lambda

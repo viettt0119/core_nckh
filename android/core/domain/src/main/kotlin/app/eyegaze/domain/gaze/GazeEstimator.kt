@@ -11,12 +11,48 @@ import app.eyegaze.domain.geometry.ScreenPoint
 import app.eyegaze.domain.preprocess.ModelInputs
 import app.eyegaze.domain.preprocess.Preprocessor
 import app.eyegaze.domain.preprocess.RgbImage
+import kotlin.math.exp
+import kotlin.math.sqrt
 
-/** Output of the network for one frame. */
+/**
+ * Output of the network for one frame (contracts/model_io.v2.json).
+ *
+ * @property logVar per-axis log-variance of the gaze error in cm² (ADR-0011).
+ */
 public class GazePrediction(
     public val gazeCm: GazeCm,
+    public val logVar: DoubleArray,
     public val embedding: FloatArray,
-)
+) {
+    init {
+        require(logVar.size == 2 && logVar.all { it.isFinite() }) { "logVar must hold 2 finite values" }
+    }
+
+    /** Scalar uncertainty in cm: RMS of the per-axis standard deviations (same as `sigma_from_log_var`). */
+    public val sigmaCm: Double get() = sqrt((exp(logVar[0]) + exp(logVar[1])) / 2.0)
+}
+
+/**
+ * How the predicted uncertainty is used at runtime (ADR-0011).
+ *
+ * @property maxSigmaCm frames above this σ do not move the hover cell (and cannot be selected).
+ * @property referenceSigmaCm σ at or below which a frame is smoothed normally; noisier frames are smoothed more.
+ * @property minCutoffScale lower bound of the smoothing cutoff scale for very noisy frames.
+ */
+public data class UncertaintyPolicy(
+    val maxSigmaCm: Double = 4.0,
+    val referenceSigmaCm: Double = 1.5,
+    val minCutoffScale: Double = 0.25,
+) {
+    init {
+        require(maxSigmaCm > 0 && referenceSigmaCm > 0) { "σ thresholds must be positive" }
+        require(minCutoffScale > 0 && minCutoffScale <= 1) { "minCutoffScale must be in (0, 1]" }
+    }
+
+    public fun isReliable(sigmaCm: Double): Boolean = sigmaCm <= maxSigmaCm
+
+    public fun cutoffScale(sigmaCm: Double): Double = (referenceSigmaCm / sigmaCm).coerceIn(minCutoffScale, 1.0)
+}
 
 /** Port implemented by the LiteRT adapter (`:core:ml`). */
 public interface GazeModel {
@@ -84,7 +120,10 @@ public class GazeEstimate(
     public val prediction: GazePrediction,
     public val rawScreen: ScreenPoint,
     public val smoothedScreen: ScreenPoint,
-)
+    public val reliable: Boolean,
+) {
+    public val sigmaCm: Double get() = prediction.sigmaCm
+}
 
 /** Frame → preprocessing → network → screen mapping → smoothing. */
 public class GazeEstimator(
@@ -92,6 +131,7 @@ public class GazeEstimator(
     private val model: GazeModel,
     @Volatile public var mapper: ScreenMapper,
     private val filter: PointFilter = PointFilter(),
+    public val uncertainty: UncertaintyPolicy = UncertaintyPolicy(),
 ) {
     public fun estimate(
         image: RgbImage,
@@ -101,7 +141,9 @@ public class GazeEstimator(
         val keypoints = preprocessor.keypoints(observation)
         val prediction = model.predict(preprocessor.process(image, keypoints))
         val raw = mapper.map(prediction, keypoints.pose)
-        return GazeEstimate(keypoints, prediction, raw, filter.filter(raw, timeNanos))
+        val sigma = prediction.sigmaCm
+        val smoothed = filter.filter(raw, timeNanos, uncertainty.cutoffScale(sigma))
+        return GazeEstimate(keypoints, prediction, raw, smoothed, uncertainty.isReliable(sigma))
     }
 
     /** Call when tracking is interrupted (face lost) so smoothing does not bridge the gap. */

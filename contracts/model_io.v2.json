@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "signature": "serving_default",
   "inputs": [
     {"name": "right_eye", "shape": [1, "eye.size", "eye.size", 3], "dtype": "float32", "layout": "NHWC", "range": [0.0, 1.0]},
@@ -10,6 +10,8 @@
   ],
   "outputs": [
     {"name": "gaze_cm", "shape": [1, 2], "dtype": "float32", "note": "camera space, cm: +x right, +y up, origin at the camera"},
+    {"name": "gaze_log_var", "shape": [1, 2], "dtype": "float32", "range": [-6.0, 6.0],
+     "note": "per-axis log-variance of the gaze error (cm^2); sigma = sqrt(mean(exp(gaze_log_var)))"},
     {"name": "embedding", "shape": [1, "embedding_dim"], "dtype": "float32", "note": "features for on-device calibration"}
   ]
 }

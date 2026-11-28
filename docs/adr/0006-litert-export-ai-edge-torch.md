@@ -19,7 +19,7 @@ uint8 input the C++ runtime never fed. Google's `ai-edge-torch` has since been r
   it can be validated against real test frames (accept only if ≤ 0.1 cm worse).
 * `eyegaze export` writes a bundle: `gaze_model.tflite`, the exact `preprocess_spec.json` the model was
   trained with, and `model_card.json` (SHA-256 of both files, I/O, parity, metrics, provenance).
-* Export **fails** (nothing is left behind) if the model violates `contracts/model_io.v1.json` or its outputs
+* Export **fails** (nothing is left behind) if the model violates `contracts/model_io.v2.json` or its outputs
   differ from PyTorch by more than 1e-3 cm on random inputs and, when given, real test frames.
 
 ## Consequences

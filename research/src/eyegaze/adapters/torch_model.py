@@ -2,8 +2,9 @@
 
 Inputs (channels-first here; the LiteRT export flips I/O to NHWC):
 ``right_eye``/``left_eye`` ``(B, 3, E, E)``, ``face`` ``(B, 3, F, F)`` in
-``[0, 1]`` and ``geometry`` ``(B, 17)``. Outputs: ``gaze_cm`` ``(B, 2)`` and
-``embedding`` ``(B, D)``.
+``[0, 1]`` and ``geometry`` ``(B, 17)``. Outputs (:class:`GazeOutput`):
+``gaze_cm`` ``(B, 2)``, ``log_var`` ``(B, 2)`` — per-axis log-variance of the
+gaze error (ADR-0011) — and ``embedding`` ``(B, D)``.
 
 The I/O signature is fixed even when an ablation disables the face tower or
 the geometry branch, so every variant runs through the same export/app path.
@@ -14,6 +15,7 @@ network as buffers, so the app feeds raw spec outputs and cannot get it wrong.
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import torch
 from torch import Tensor, nn
@@ -23,6 +25,13 @@ from eyegaze.domain.features import GEOMETRY_DIM, POSE_SLICE
 
 PIXEL_MEAN = 0.5
 PIXEL_STD = 0.25
+LOG_VAR_LIMIT = 6.0  # |log σ²| ≤ 6  →  σ ∈ [0.05, 20] cm: keeps exp() finite in FP16 on the GPU delegate
+
+
+class GazeOutput(NamedTuple):
+    gaze_cm: Tensor
+    log_var: Tensor
+    embedding: Tensor
 
 
 def _channels(base: int, width: float) -> int:
@@ -105,6 +114,9 @@ class EyeGazeNet(nn.Module):
             nn.Linear(256, config.embedding_dim),
         )
         self.head = nn.Sequential(nn.ReLU(), nn.Linear(config.embedding_dim, 2))
+        self.uncertainty_head = nn.Sequential(
+            nn.Linear(config.embedding_dim, 32), nn.ReLU(inplace=True), nn.Linear(32, 2)
+        )
 
         mask = torch.ones(GEOMETRY_DIM)
         if config.geometry is GeometryFeatures.NO_POSE:
@@ -120,7 +132,7 @@ class EyeGazeNet(nn.Module):
         self.geometry_mean.copy_(mean)
         self.geometry_std.copy_(torch.clamp(std, min=1e-6))
 
-    def forward(self, right_eye: Tensor, left_eye: Tensor, face: Tensor, geometry: Tensor) -> tuple[Tensor, Tensor]:
+    def forward(self, right_eye: Tensor, left_eye: Tensor, face: Tensor, geometry: Tensor) -> GazeOutput:
         def norm(x: Tensor) -> Tensor:
             return (x - PIXEL_MEAN) / PIXEL_STD
 
@@ -132,12 +144,39 @@ class EyeGazeNet(nn.Module):
             parts.append(self.geometry_net(g))
         embedding = self.fusion(torch.cat(parts, dim=1))
         gaze_cm = self.head(embedding)
-        return gaze_cm, embedding
+        # Detached by default: the uncertainty head reads the features but cannot reshape them, so learning
+        # to predict its own error can never cost gaze accuracy (accuracy is the primary objective).
+        features = embedding.detach() if self.config.uncertainty_detach else embedding
+        log_var = LOG_VAR_LIMIT * torch.tanh(self.uncertainty_head(features) / LOG_VAR_LIMIT)
+        return GazeOutput(gaze_cm, log_var, embedding)
 
 
 def euclidean_loss(pred: Tensor, target: Tensor, eps: float = 1e-6) -> Tensor:
     """Mean Euclidean distance; ``eps`` keeps the gradient finite at zero error."""
     return torch.sqrt(((pred - target) ** 2).sum(dim=1) + eps).mean()
+
+
+def gaussian_nll(mean: Tensor, log_var: Tensor, target: Tensor) -> Tensor:
+    """Negative log-likelihood of ``target`` under N(mean, diag(exp(log_var))), constant dropped."""
+    return 0.5 * ((target - mean) ** 2 * torch.exp(-log_var) + log_var).sum(dim=1).mean()
+
+
+class LossTerms(NamedTuple):
+    total: Tensor
+    euclidean: Tensor
+    nll: Tensor
+
+
+def gaze_loss(output: GazeOutput, target: Tensor, uncertainty_weight: float) -> LossTerms:
+    """Euclidean cm loss on the gaze plus an NLL term that trains only the variance.
+
+    The mean is detached inside the NLL: otherwise the model could lower the
+    likelihood loss by inflating variance on hard samples instead of fitting
+    them, which is known to hurt accuracy.
+    """
+    euclid = euclidean_loss(output.gaze_cm, target)
+    nll = gaussian_nll(output.gaze_cm.detach(), output.log_var, target)
+    return LossTerms(euclid + uncertainty_weight * nll, euclid, nll)
 
 
 def count_parameters(model: nn.Module) -> int:

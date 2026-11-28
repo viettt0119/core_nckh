@@ -56,6 +56,8 @@ public data class PipelineMetrics(
 public data class GazeFrameResult(
     val gaze: ScreenPoint?,
     val rawGaze: ScreenPoint?,
+    /** Predicted gaze uncertainty in cm (ADR-0011); null when no face is visible. */
+    val sigmaCm: Double?,
     val pose: HeadPose?,
     val selection: SelectionState,
     val metrics: PipelineMetrics,
@@ -95,17 +97,19 @@ public class FramePipeline(
             estimator.reset()
             val selection = engine.onFrame(FrameSignal(timeMs, null, 0.0, 0.0))
             totalLatency.record(clockNanos() - start)
-            return GazeFrameResult(null, null, null, selection, metrics())
+            return GazeFrameResult(null, null, null, null, selection, metrics())
         }
         val estimate = estimator.estimate(frame.image, detection.observation, frame.timestampNanos)
         val afterGaze = clockNanos()
         gazeLatency.record(afterGaze - afterLandmarks)
-        val selection =
-            engine.onFrame(FrameSignal(timeMs, estimate.smoothedScreen, detection.blinkLeft, detection.blinkRight))
+        val signal =
+            FrameSignal(timeMs, estimate.smoothedScreen, detection.blinkLeft, detection.blinkRight, estimate.reliable)
+        val selection = engine.onFrame(signal)
         totalLatency.record(clockNanos() - start)
         return GazeFrameResult(
             estimate.smoothedScreen,
             estimate.rawScreen,
+            estimate.sigmaCm,
             estimate.keypoints.pose,
             selection,
             metrics(),

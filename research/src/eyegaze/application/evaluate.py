@@ -18,7 +18,7 @@ from eyegaze.adapters.torch_data import FrameTable, GazeDataset, load_frame_tabl
 from eyegaze.adapters.torch_model import EyeGazeNet, count_parameters
 from eyegaze.application.calibration_sim import CalibrationMethod, simulate_calibration
 from eyegaze.config import CropSource
-from eyegaze.domain.metrics import euclidean_errors, gaze_report
+from eyegaze.domain.metrics import euclidean_errors, gaze_report, uncertainty_report
 from eyegaze.log import get_logger
 
 log = get_logger(__name__)
@@ -38,6 +38,7 @@ def resolve_device(name: str) -> torch.device:
 class Predictions:
     index: NDArray[np.int64]  # row indices into the evaluated FrameTable
     gaze_cm: NDArray[np.float64]
+    log_var: NDArray[np.float64]
     embedding: NDArray[np.float64]
 
 
@@ -46,21 +47,28 @@ def predict(model: EyeGazeNet, loader: DataLoader[dict[str, torch.Tensor]], devi
     model.eval()
     idx: list[torch.Tensor] = []
     gaze: list[torch.Tensor] = []
+    log_var: list[torch.Tensor] = []
     emb: list[torch.Tensor] = []
     for batch in loader:
-        g, e = model(
+        out = model(
             batch["right_eye"].to(device, non_blocking=True),
             batch["left_eye"].to(device, non_blocking=True),
             batch["face"].to(device, non_blocking=True),
             batch["geometry"].to(device, non_blocking=True),
         )
         idx.append(batch["index"])
-        gaze.append(g.float().cpu())
-        emb.append(e.float().cpu())
+        gaze.append(out.gaze_cm.float().cpu())
+        log_var.append(out.log_var.float().cpu())
+        emb.append(out.embedding.float().cpu())
     if not idx:
         raise ValueError("Empty evaluation loader")
     order = torch.cat(idx).numpy().astype(np.int64)
-    return Predictions(order, torch.cat(gaze).double().numpy(), torch.cat(emb).double().numpy())
+    return Predictions(
+        order,
+        torch.cat(gaze).double().numpy(),
+        torch.cat(log_var).double().numpy(),
+        torch.cat(emb).double().numpy(),
+    )
 
 
 def accuracy_report(table: FrameTable, preds: Predictions) -> dict[str, Any]:
@@ -71,6 +79,7 @@ def accuracy_report(table: FrameTable, preds: Predictions) -> dict[str, Any]:
     report["per_device"] = {
         str(d): {"n": int((devices == d).sum()), "mean": float(errors[devices == d].mean())} for d in np.unique(devices)
     }
+    report["uncertainty"] = uncertainty_report(preds.gaze_cm, target, preds.log_var).as_dict()
     return report
 
 
@@ -86,7 +95,7 @@ def evaluate_run(
     frames_root: Path,
     split: str = "test",
     calibration_k: Sequence[int] = (5, 9, 13),
-    methods: Sequence[CalibrationMethod] = (CalibrationMethod.RIDGE,),
+    methods: Sequence[CalibrationMethod] = (CalibrationMethod.RIDGE, CalibrationMethod.RIDGE_WEIGHTED),
     batch_size: int = 512,
     num_workers: int = 2,
     limit: int | None = None,
@@ -132,6 +141,7 @@ def evaluate_run(
                     subset.subject_id[preds.index],
                     k=k,
                     method=method,
+                    log_var=preds.log_var,
                 )
             except ValueError as exc:
                 log.warning("calibration_sim_skipped", k=k, method=str(method), reason=str(exc))
@@ -164,14 +174,17 @@ def ablation_table(run_dirs: Sequence[Path], baseline: str, split: str = "test",
         raise ValueError(f"Baseline run {baseline!r} has no eval_{split}.json")
     base = results[baseline]["accuracy"]["subject_mean"]
     lines = [
-        f"| Run | Crops | Subject mean (cm) | Δ vs {baseline} | Frame mean (cm) | Calibrated k={k} (cm) | Params |",
-        "|---|---|---|---|---|---|---|",
+        f"| Run | Crops | Subject mean (cm) | Δ vs {baseline} | Frame mean (cm) | Calibrated k={k} (cm) "
+        "| σ Spearman | Params |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for name, res in sorted(results.items(), key=lambda kv: kv[1]["accuracy"]["subject_mean"]):
         acc = res["accuracy"]
         cal = _calibrated(res, k)
+        rho = acc.get("uncertainty", {}).get("spearman")
         lines.append(
             f"| {name} | {res['crop_source']} | {acc['subject_mean']:.3f} | {acc['subject_mean'] - base:+.3f} | "
-            f"{acc['frame']['mean']:.3f} | {'n/a' if cal is None else f'{cal:.3f}'} | {res['parameters']:,} |"
+            f"{acc['frame']['mean']:.3f} | {'n/a' if cal is None else f'{cal:.3f}'} | "
+            f"{'n/a' if rho is None else f'{rho:.2f}'} | {res['parameters']:,} |"
         )
     return "\n".join(lines) + "\n"

@@ -72,7 +72,12 @@ def test_train_resume_evaluate_and_report(manifest: tuple[Path, Path], tmp_path:
     report = evaluate_run(run, manifest[0], manifest[1], split="test", calibration_k=(5,), num_workers=0,
                           device_name="cpu")  # fmt: skip
     assert report["accuracy"]["n_subjects"] == 3
+    assert report["accuracy"]["uncertainty"]["n"] == 24
+    assert {row["method"] for row in report["calibration"]} == {"ridge", "ridge_weighted"}
     assert report["calibration"][0]["k"] == 5
+    history = json.loads((run / "history.json").read_text(encoding="utf-8"))
+    assert "train_nll" in history[-1]
+    assert "val_coverage_68" in history[-1]
     assert (run / "eval_test.json").is_file()
 
     # A second run (E0 legacy crops) for the ablation table.
@@ -80,6 +85,7 @@ def test_train_resume_evaluate_and_report(manifest: tuple[Path, Path], tmp_path:
     train(e0)
     evaluate_run(e0.run_dir, manifest[0], manifest[1], calibration_k=(5,), num_workers=0, device_name="cpu")
     table = ablation_table([run, e0.run_dir], baseline="base", k=5)
+    assert "σ Spearman" in table
     assert "| base | mediapipe |" in table
     assert "| e0_legacy_crops | apple |" in table
     assert "+0.000" in table
@@ -102,6 +108,9 @@ def test_checkpoint_roundtrip_and_tamper_detection(tmp_path: Path) -> None:
     with pytest.raises(CheckpointError, match="hash"):
         load_checkpoint(path)
 
+    torch.save({"format": "eyegaze-v2"}, path)
+    with pytest.raises(CheckpointError, match="predates the uncertainty head"):
+        load_checkpoint(path)
     torch.save({"format": "other"}, path)
     with pytest.raises(CheckpointError, match="not an"):
         load_checkpoint(path)

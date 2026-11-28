@@ -61,3 +61,18 @@ def test_input_validation() -> None:
     data["targets"] = data["targets"][:-1]
     with pytest.raises(ValueError, match="same length"):
         simulate_calibration(**data, k=5)
+
+
+def test_weighted_ridge_uses_predicted_variance() -> None:
+    data = _subjects(n_subjects=3)
+    rng = np.random.default_rng(5)
+    noisy = rng.random(len(data["targets"])) < 0.3
+    data["features"] = data["features"].copy()
+    data["features"][noisy, :2] += rng.normal(scale=3.0, size=(int(noisy.sum()), 2))
+    log_var = np.where(noisy[:, None], 3.0, -1.0) * np.ones((len(noisy), 2))
+    plain = simulate_calibration(**data, k=9, method=CalibrationMethod.RIDGE)
+    weighted = simulate_calibration(**data, k=9, method=CalibrationMethod.RIDGE_WEIGHTED, log_var=log_var)
+    assert weighted.method == "ridge_weighted"
+    assert weighted.after_subject_mean < plain.after_subject_mean
+    with pytest.raises(ValueError, match="log-variances"):
+        simulate_calibration(**data, k=9, method=CalibrationMethod.RIDGE_WEIGHTED)

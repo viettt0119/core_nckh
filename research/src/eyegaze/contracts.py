@@ -48,7 +48,7 @@ def load_spec(path: Path = DEFAULT_SPEC_PATH) -> PreprocessSpec:
 
 # --------------------------------------------------------------------------- model I/O contract
 
-DEFAULT_MODEL_IO_PATH = CONTRACTS_DIR / "model_io.v1.json"
+DEFAULT_MODEL_IO_PATH = CONTRACTS_DIR / "model_io.v2.json"
 
 
 class TensorContract(BaseModel):
@@ -132,6 +132,7 @@ class ParityReport(BaseModel):
     samples: int
     max_abs_gaze_cm: float
     mean_abs_gaze_cm: float
+    max_abs_log_var: float
     max_abs_embedding: float
 
 

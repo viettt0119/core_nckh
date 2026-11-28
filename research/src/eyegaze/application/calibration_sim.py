@@ -15,7 +15,7 @@ from enum import StrEnum
 import numpy as np
 from numpy.typing import NDArray
 
-from eyegaze.domain.calibration import fit_ridge
+from eyegaze.domain.calibration import fit_ridge, inverse_variance_weights
 
 FloatArray = NDArray[np.float64]
 
@@ -24,6 +24,7 @@ MIN_EVAL_DOTS = 1
 
 class CalibrationMethod(StrEnum):
     RIDGE = "ridge"
+    RIDGE_WEIGHTED = "ridge_weighted"  # inverse-variance weights from the predicted σ (ADR-0011)
     SVR = "svr"
 
 
@@ -43,10 +44,19 @@ class CalibrationSimResult:
 
 
 def _fit_predict(
-    method: CalibrationMethod, x_fit: FloatArray, y_fit: FloatArray, groups: NDArray[np.int64], x_eval: FloatArray
+    method: CalibrationMethod,
+    x_fit: FloatArray,
+    y_fit: FloatArray,
+    groups: NDArray[np.int64],
+    x_eval: FloatArray,
+    log_var_fit: FloatArray | None,
 ) -> FloatArray:
     if method is CalibrationMethod.RIDGE:
         return fit_ridge(x_fit, y_fit, groups).predict(x_eval)
+    if method is CalibrationMethod.RIDGE_WEIGHTED:
+        if log_var_fit is None:
+            raise ValueError("ridge_weighted needs predicted log-variances")
+        return fit_ridge(x_fit, y_fit, groups, sample_weights=inverse_variance_weights(log_var_fit)).predict(x_eval)
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
     from sklearn.svm import SVR
@@ -68,6 +78,7 @@ def simulate_calibration(
     k: int,
     method: CalibrationMethod = CalibrationMethod.RIDGE,
     seed: int = 0,
+    log_var: FloatArray | None = None,
 ) -> CalibrationSimResult:
     """Return mean errors before/after calibrating each subject on ``k`` random dots."""
     if k < 3:
@@ -77,7 +88,10 @@ def simulate_calibration(
     base = np.asarray(uncalibrated, dtype=np.float64)
     dots = np.asarray(dot_ids, dtype=np.int64)
     subjects = np.asarray(subject_ids)
+    lv = None if log_var is None else np.asarray(log_var, dtype=np.float64)
     if not (len(x) == len(y) == len(base) == len(dots) == len(subjects)):
+        raise ValueError("All inputs must have the same length")
+    if lv is not None and len(lv) != len(x):
         raise ValueError("All inputs must have the same length")
 
     rng = np.random.default_rng(seed)
@@ -95,7 +109,9 @@ def simulate_calibration(
         chosen = rng.choice(unique_dots, size=k, replace=False)
         fit_mask = np.isin(dots[rows], chosen)
         fit_rows, eval_rows = rows[fit_mask], rows[~fit_mask]
-        pred = _fit_predict(method, x[fit_rows], y[fit_rows], dots[fit_rows], x[eval_rows])
+        pred = _fit_predict(
+            method, x[fit_rows], y[fit_rows], dots[fit_rows], x[eval_rows], None if lv is None else lv[fit_rows]
+        )
         err_after = np.linalg.norm(pred - y[eval_rows], axis=1)
         err_before = np.linalg.norm(base[eval_rows] - y[eval_rows], axis=1)
         after_means.append(float(err_after.mean()))

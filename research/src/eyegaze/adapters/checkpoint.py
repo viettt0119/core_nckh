@@ -22,7 +22,8 @@ from eyegaze.adapters.torch_model import EyeGazeNet
 from eyegaze.config import ModelConfig
 from eyegaze.domain.spec import PreprocessSpec
 
-CHECKPOINT_FORMAT = "eyegaze-v2"
+CHECKPOINT_FORMAT = "eyegaze-v3"  # v3 adds the uncertainty head (ADR-0011)
+LEGACY_FORMATS = {"eyegaze-v2": "it predates the uncertainty head (ADR-0011); retrain with the current code"}
 _SPEC_ADAPTER: TypeAdapter[PreprocessSpec] = TypeAdapter(PreprocessSpec)
 
 
@@ -84,6 +85,8 @@ def load_checkpoint(path: Path, device: torch.device | str = "cpu") -> LoadedChe
         raw = torch.load(path, map_location=device, weights_only=True)
     except Exception as exc:  # torch raises several unrelated types for corrupt files
         raise CheckpointError(f"Cannot load checkpoint {path}: {exc}") from exc
+    if isinstance(raw, dict) and raw.get("format") in LEGACY_FORMATS:
+        raise CheckpointError(f"{path} is a {raw['format']} checkpoint: {LEGACY_FORMATS[raw['format']]}")
     if not isinstance(raw, dict) or raw.get("format") != CHECKPOINT_FORMAT:
         raise CheckpointError(f"{path} is not an {CHECKPOINT_FORMAT} checkpoint")
     try:

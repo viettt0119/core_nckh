@@ -44,7 +44,7 @@ public class VerifiedBundle(
 public object BundleVerifier {
     public const val CARD_FILE: String = "model_card.json"
     public const val CARD_FORMAT: String = "eyegaze-model-card-v1"
-    public const val SUPPORTED_MODEL_IO_VERSION: Int = 1
+    public const val SUPPORTED_MODEL_IO_VERSION: Int = 2
     private val json = Json { ignoreUnknownKeys = true }
 
     /** [read] returns the bytes of a bundle file by name, or null if it does not exist. */

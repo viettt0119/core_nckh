@@ -26,7 +26,7 @@ from eyegaze.adapters.torch_data import (
     load_frame_table,
     select_split,
 )
-from eyegaze.adapters.torch_model import EyeGazeNet, count_parameters, euclidean_loss
+from eyegaze.adapters.torch_model import EyeGazeNet, count_parameters, gaze_loss
 from eyegaze.application.evaluate import accuracy_report, predict, resolve_device
 from eyegaze.config import CropSource, TrainConfig, dump_config
 from eyegaze.contracts import load_spec
@@ -146,17 +146,20 @@ def train(config: TrainConfig, resume: bool = False) -> TrainResult:
         started = time.perf_counter()
         train_ds.set_epoch(epoch)
         model.train()
-        loss_sum, seen = 0.0, 0
+        loss_sum, nll_sum, seen = 0.0, 0.0, 0
         for batch in _loader(train_ds, optim.batch_size, True, config.data.num_workers, device, config.seed + epoch):
             target = batch["gaze_cm"].to(device, non_blocking=True)
             with torch.autocast(device_type=device.type, enabled=use_amp):
-                gaze, _ = model(
+                out = model(
                     batch["right_eye"].to(device, non_blocking=True),
                     batch["left_eye"].to(device, non_blocking=True),
                     batch["face"].to(device, non_blocking=True),
                     batch["geometry"].to(device, non_blocking=True),
                 )
-                loss = euclidean_loss(gaze.float(), target)
+            # Loss in FP32: exp(-log_var) is numerically fragile in half precision.
+            out = out._replace(gaze_cm=out.gaze_cm.float(), log_var=out.log_var.float())
+            terms = gaze_loss(out, target, optim.uncertainty_weight)
+            loss = terms.total
             if not torch.isfinite(loss):
                 raise FloatingPointError(f"Non-finite training loss at epoch {epoch}")
             optimizer.zero_grad(set_to_none=True)
@@ -166,7 +169,8 @@ def train(config: TrainConfig, resume: bool = False) -> TrainResult:
             scaler.step(optimizer)
             scaler.update()
             scheduler.step()
-            loss_sum += float(loss.detach()) * len(target)
+            loss_sum += float(terms.euclidean.detach()) * len(target)
+            nll_sum += float(terms.nll.detach()) * len(target)
             seen += len(target)
 
         val_loader = _loader(val_ds, optim.batch_size, False, config.data.num_workers, device, config.seed)
@@ -175,6 +179,9 @@ def train(config: TrainConfig, resume: bool = False) -> TrainResult:
         record = {
             "epoch": epoch,
             "train_loss_cm": loss_sum / max(seen, 1),
+            "train_nll": nll_sum / max(seen, 1),
+            "val_sigma_spearman": val["uncertainty"]["spearman"],
+            "val_coverage_68": val["uncertainty"]["coverage_68"],
             "val_subject_mean_cm": score,
             "val_frame_mean_cm": val["frame"]["mean"],
             "lr": scheduler.get_last_lr()[0],

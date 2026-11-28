@@ -21,6 +21,7 @@ model:
   use_face: true
   geometry: full
   dropout: 0.1
+  uncertainty_detach: true
 optim:
   epochs: 30
   batch_size: 256
@@ -29,4 +30,5 @@ optim:
   warmup_epochs: 1.0
   grad_clip: 5.0
   patience: 6
+  uncertainty_weight: 0.1
   amp: true

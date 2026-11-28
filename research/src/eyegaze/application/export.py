@@ -2,7 +2,7 @@
 
 Bundle layout (``out_dir``)::
 
-    gaze_model.tflite      FP32, NHWC, named signature (see contracts/model_io.v1.json)
+    gaze_model.tflite      FP32, NHWC, named signature (see contracts/model_io.v2.json)
     preprocess_spec.json   the exact spec the model was trained with
     model_card.json        hashes, I/O, parity, metrics, provenance
 
@@ -47,6 +47,7 @@ MODEL_FILE = "gaze_model.tflite"
 SPEC_FILE = "preprocess_spec.json"
 CARD_FILE = "model_card.json"
 MAX_PARITY_GAZE_CM = 1e-3  # FP32 conversion must be numerically equivalent (≪ 0.1 cm product tolerance)
+MAX_PARITY_LOG_VAR = 1e-3
 
 Sample = tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]
 
@@ -111,15 +112,17 @@ def measure_parity(
     model = ckpt.model.cpu().eval()
     gaze_diffs: list[float] = []
     emb_max = 0.0
+    log_var_max = 0.0
     for right, left, face, geom in samples:
-        lite_gaze, lite_emb = runner.run(right, left, face, geom)
+        lite = runner.run(right, left, face, geom)
 
         def chw(x: NDArray[np.float32]) -> torch.Tensor:
             return torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)))[None]
 
-        ref_gaze, ref_emb = model(chw(right), chw(left), chw(face), torch.from_numpy(geom)[None])
-        gaze_diffs.append(float(np.abs(lite_gaze - ref_gaze[0].numpy()).max()))
-        emb_max = max(emb_max, float(np.abs(lite_emb - ref_emb[0].numpy()).max()))
+        ref = model(chw(right), chw(left), chw(face), torch.from_numpy(geom)[None])
+        gaze_diffs.append(float(np.abs(lite.gaze_cm - ref.gaze_cm[0].numpy()).max()))
+        log_var_max = max(log_var_max, float(np.abs(lite.log_var - ref.log_var[0].numpy()).max()))
+        emb_max = max(emb_max, float(np.abs(lite.embedding - ref.embedding[0].numpy()).max()))
     if not gaze_diffs:
         raise ValueError(f"No samples for parity source {source!r}")
     return ParityReport(
@@ -127,6 +130,7 @@ def measure_parity(
         samples=len(gaze_diffs),
         max_abs_gaze_cm=max(gaze_diffs),
         mean_abs_gaze_cm=float(np.mean(gaze_diffs)),
+        max_abs_log_var=log_var_max,
         max_abs_embedding=emb_max,
     )
 
@@ -160,7 +164,7 @@ def export_run(
     problems = check_model_io(contract, inputs, outputs, ckpt.spec, ckpt.model_config.embedding_dim)
     if problems:
         model_path.unlink(missing_ok=True)
-        raise LiteRtExportError("Exported model violates contracts/model_io.v1.json: " + "; ".join(problems))
+        raise LiteRtExportError("Exported model violates contracts/model_io.v2.json: " + "; ".join(problems))
 
     parity = [measure_parity(ckpt, runner, random_samples(ckpt, parity_samples), "random")]
     if manifest is not None and frames_root is not None:
@@ -168,9 +172,13 @@ def export_run(
             measure_parity(ckpt, runner, frame_samples(ckpt, manifest, frames_root, parity_samples), "test_frames")
         )
     worst = max(p.max_abs_gaze_cm for p in parity)
-    if worst > MAX_PARITY_GAZE_CM:
+    worst_log_var = max(p.max_abs_log_var for p in parity)
+    if worst > MAX_PARITY_GAZE_CM or worst_log_var > MAX_PARITY_LOG_VAR:
         model_path.unlink(missing_ok=True)
-        raise LiteRtExportError(f"LiteRT/PyTorch gaze mismatch {worst:.2e} cm exceeds {MAX_PARITY_GAZE_CM:.0e} cm")
+        raise LiteRtExportError(
+            f"LiteRT/PyTorch mismatch: gaze {worst:.2e} cm (max {MAX_PARITY_GAZE_CM:.0e}), "
+            f"log-variance {worst_log_var:.2e} (max {MAX_PARITY_LOG_VAR:.0e})"
+        )
 
     spec_path.write_text(ckpt.spec_json, encoding="utf-8")
     eval_path = run_dir / "eval_test.json"

@@ -171,14 +171,18 @@ private fun Board(state: BoardUiState.Ready) {
             }
         }
         state.frame?.gaze?.let { gaze ->
+            // Cursor radius = predicted 1σ at its physical size on this screen (ADR-0011).
+            val sigmaPx = ((state.frame.sigmaCm ?: 0.0) * state.info.pxPerCm).toFloat().coerceIn(24f, 240f)
+            val cursor = if (selection?.gazeReliable != false) primary else MaterialTheme.colorScheme.error
             Canvas(Modifier.fillMaxSize()) {
                 val center =
                     androidx.compose.ui.geometry.Offset(
                         (gaze.x * size.width).toFloat(),
                         (gaze.y * size.height).toFloat(),
                     )
-                drawCircle(primary.copy(alpha = 0.35f), radius = 28f, center = center)
-                drawCircle(primary, radius = 28f, center = center, style = Stroke(width = 4f))
+                drawCircle(cursor.copy(alpha = 0.18f), radius = sigmaPx, center = center)
+                drawCircle(cursor, radius = sigmaPx, center = center, style = Stroke(width = 3f))
+                drawCircle(cursor, radius = 8f, center = center)
             }
         }
         Column(
@@ -187,6 +191,8 @@ private fun Board(state: BoardUiState.Ready) {
         ) {
             if (selection?.faceVisible == false) {
                 Banner(stringResource(R.string.no_face), MaterialTheme.colorScheme.error)
+            } else if (selection?.gazeReliable == false) {
+                Banner(stringResource(R.string.gaze_unreliable), MaterialTheme.colorScheme.error)
             } else if (state.lastSelection != null) {
                 Banner(stringResource(R.string.selected_cell, state.lastSelection + 1), confirm)
             } else {
@@ -219,6 +225,10 @@ private fun Diagnostics(
             },
             pose?.let { String.format(Locale.US, "pose pitch %.2f yaw %.2f roll %.2f rad", it.pitch, it.yaw, it.roll) },
             state.frame?.rawGaze?.let { String.format(Locale.US, "raw gaze %.3f, %.3f", it.x, it.y) },
+            state.frame?.sigmaCm?.let { sigma ->
+                val label = if (state.frame.selection.gazeReliable) "reliable" else "UNRELIABLE"
+                String.format(Locale.US, "sigma %.2f cm · %s", sigma, label)
+            },
             state.frame?.selection?.let { "phase ${it.phase} · hover ${it.hoverCell} · locked ${it.lockedCell}" },
             "frame errors ${state.frameErrors}",
         )

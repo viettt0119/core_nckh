@@ -55,6 +55,13 @@ class LiteRtGoldenModelTest {
                 val gaze = outputs.jsonObject["gaze_cm"]!!.jsonArray.map { it.jsonPrimitive.double }
                 assertTrue(abs(gaze[0] - prediction.gazeCm.x) <= tolerance, "$name gaze x (${model.accelerator})")
                 assertTrue(abs(gaze[1] - prediction.gazeCm.y) <= tolerance, "$name gaze y (${model.accelerator})")
+                val logVar = outputs.jsonObject["gaze_log_var"]!!.jsonArray.map { it.jsonPrimitive.double }
+                logVar.forEachIndexed {
+                    i,
+                    v,
+                    ->
+                    assertTrue(abs(v - prediction.logVar[i]) <= tolerance, "$name logVar[$i]")
+                }
                 val embedding = outputs.jsonObject["embedding"]!!.jsonArray.map { it.jsonPrimitive.double }
                 embedding.forEachIndexed {
                     i,

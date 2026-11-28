@@ -118,6 +118,8 @@ the merged manifest. Long-press the board for diagnostics (FPS, per-stage latenc
 * **Per-user calibration on device** — ridge regression on network embeddings, λ chosen by
   leave-one-target-out cross-validation.
 * **Deliberate-blink confirmation** — long blink (400–1500 ms) via blendshapes, cell locked at blink onset.
+* **The model knows when it is unsure** — a predicted σ per frame gates selection, adapts smoothing and weights
+  calibration (ADR-0011).
 
 Details: [docs/architecture.md](docs/architecture.md) · [ADRs](docs/adr/) ·
 [evaluation protocol](docs/evaluation-protocol.md).
@@ -133,6 +135,8 @@ Details: [docs/architecture.md](docs/architecture.md) · [ADRs](docs/adr/) ·
 | M4 | LiteRT export (verified bundle + model card), parity tests, golden fixtures for Android | done |
 | M5 | Android `:core:domain`: preprocessing + calibration ports (golden parity), One Euro filter, cell selector, blink FSM, selection engine | done |
 | M6 | Android app: CameraX, MediaPipe + LiteRT adapters, verified model bundle, Board screen with diagnostics | done |
+| A1 | Predicted gaze uncertainty (`gaze_log_var`, model_io v2): σ-gated selection, σ-adaptive smoothing, σ-weighted calibration, uncertainty metrics | done |
+| AAC | Vietnamese communication boards with offline actions (speech, typing with tone marks) | next |
 | M7 | Calibration flow, profiles | next |
 | M8 | Evaluation mode + session export, laptop demo | |
 | M9 | Hardening, model card, results | |

@@ -61,3 +61,51 @@ def test_metric_input_validation() -> None:
         summarize(np.array([]))
     with pytest.raises(ValueError, match="mismatch"):
         gaze_report(np.zeros(2), ["a"])
+
+
+# --------------------------------------------------------------------------- uncertainty metrics
+
+from eyegaze.domain.metrics import rankdata, sigma_from_log_var, spearman, uncertainty_report  # noqa: E402
+
+
+def test_rankdata_averages_ties_and_spearman_edge_cases() -> None:
+    np.testing.assert_allclose(rankdata(np.array([10.0, 20.0, 10.0, 30.0])), [1.5, 3.0, 1.5, 4.0])
+    assert spearman(np.array([1.0, 2.0, 3.0]), np.array([10.0, 20.0, 30.0])) == pytest.approx(1.0)
+    assert spearman(np.array([1.0, 2.0, 3.0]), np.array([3.0, 2.0, 1.0])) == pytest.approx(-1.0)
+    assert np.isnan(spearman(np.array([1.0, 1.0]), np.array([1.0, 2.0])))
+
+
+def test_sigma_from_log_var() -> None:
+    np.testing.assert_allclose(sigma_from_log_var(np.log(np.array([[4.0, 4.0], [1.0, 9.0]]))), [2.0, np.sqrt(5.0)])
+
+
+def test_calibrated_gaussian_errors_give_nominal_coverage_and_useful_ranking() -> None:
+    rng = np.random.default_rng(0)
+    n = 20_000
+    sigma = rng.uniform(0.5, 4.0, size=n)
+    target = rng.normal(size=(n, 2))
+    pred = target + rng.normal(size=(n, 2)) * sigma[:, None]
+    log_var = np.log(np.repeat(sigma[:, None] ** 2, 2, axis=1))
+    report = uncertainty_report(pred, target, log_var)
+    assert report.coverage_68 == pytest.approx(0.68, abs=0.015)
+    assert report.coverage_95 == pytest.approx(0.95, abs=0.01)
+    assert report.spearman > 0.5
+    assert report.sparsification["0.50"] < report.sparsification["1.00"]  # gating on σ lowers error
+    assert report.oracle["0.50"] <= report.sparsification["0.50"]
+    assert report.ause > 0
+
+
+def test_overconfident_sigma_is_detected_by_low_coverage() -> None:
+    rng = np.random.default_rng(1)
+    target = rng.normal(size=(5000, 2))
+    pred = target + rng.normal(size=(5000, 2)) * 2.0
+    report = uncertainty_report(pred, target, np.full((5000, 2), np.log(0.25)))  # claims σ = 0.5
+    assert report.coverage_68 < 0.2
+    assert np.isnan(report.spearman)  # constant σ cannot rank anything
+
+
+def test_uncertainty_report_validation() -> None:
+    with pytest.raises(ValueError, match="matching"):
+        uncertainty_report(np.zeros((2, 2)), np.zeros((2, 2)), np.zeros((3, 2)))
+    with pytest.raises(ValueError, match="fractions"):
+        uncertainty_report(np.zeros((2, 2)), np.zeros((2, 2)), np.zeros((2, 2)), fractions=(0.0,))

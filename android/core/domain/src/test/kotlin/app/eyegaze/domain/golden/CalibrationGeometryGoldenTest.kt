@@ -45,6 +45,37 @@ class CalibrationGeometryGoldenTest {
     }
 
     @Test
+    fun `weighted ridge calibration matches the python reference`() {
+        val g = Golden.json("calibration.json")
+        val weighted = g["weighted"]!!.jsonObject
+        val logVar = weighted["log_var"]!!.matrix()
+        val sampleWeights = RidgeCalibrator.inverseVarianceWeights(logVar)
+        val expectedWeights = weighted["expected_sample_weights"]!!.doubles()
+        expectedWeights.forEachIndexed { i, v -> assertEquals(v, sampleWeights[i], tol) }
+        val model =
+            RidgeCalibrator.fit(
+                features = g["features"]!!.matrix(),
+                targets = g["targets"]!!.matrix(),
+                groups = g["groups"]!!.jsonArray.map { it.i }.toIntArray(),
+                lambdas = g["lambdas"]!!.doubles().toList(),
+                sampleWeights = sampleWeights,
+            )
+        val e = weighted["expected"]!!.jsonObject
+        assertEquals(e["lambda"]!!.d, model.lambda, 0.0)
+        assertEquals(e["cv_error"]!!.d, model.cvError, tol)
+        e["feature_mean"]!!.doubles().forEachIndexed { j, v -> assertEquals(v, model.featureMean[j], tol) }
+        e["feature_std"]!!.doubles().forEachIndexed { j, v -> assertEquals(v, model.featureStd[j], tol) }
+        e["weights"]!!.matrix().forEachIndexed { r, row -> row.forEachIndexed { c, v -> assertEquals(v, model.weights[r][c], tol) } }
+        val probes = g["expected"]!!.jsonObject["probes"]!!.matrix()
+        val predictions = e["predictions"]!!.matrix()
+        probes.forEachIndexed { k, probe ->
+            val p = model.predict(probe)
+            assertEquals(predictions[k][0], p[0], tol)
+            assertEquals(predictions[k][1], p[1], tol)
+        }
+    }
+
+    @Test
     fun `screen geometry matches the python reference`() {
         val g = Golden.json("screen_geometry.json")
         assertEquals(g["default_camera_y_cm"]!!.d, ScreenGeometry.DEFAULT_CAMERA_Y_CM, 0.0)

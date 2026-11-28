@@ -9,6 +9,7 @@ Two aggregate means are reported because the literature uses both:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -81,4 +82,112 @@ def gaze_report(errors: FloatArray, subject_ids: Sequence[str]) -> GazeReport:
         subject_mean=float(means.mean()),
         subject_median=float(np.median(means)),
         per_subject=per_subject,
+    )
+
+
+# --------------------------------------------------------------------------- uncertainty (ADR-0011)
+
+# For a 2-D Gaussian, the squared Mahalanobis distance is chi-square with 2 dof: P(d² ≤ x) = 1 - exp(-x / 2).
+CHI2_2DOF_68 = -2.0 * math.log(1.0 - 0.68)
+CHI2_2DOF_95 = -2.0 * math.log(1.0 - 0.95)
+DEFAULT_FRACTIONS: tuple[float, ...] = (1.0, 0.9, 0.75, 0.5, 0.25)
+
+
+def sigma_from_log_var(log_var: FloatArray) -> FloatArray:
+    """Scalar uncertainty per sample: RMS of the per-axis standard deviations (cm)."""
+    lv = np.asarray(log_var, dtype=np.float64)
+    sigma: FloatArray = np.sqrt(np.exp(lv).mean(axis=-1))
+    return sigma
+
+
+def rankdata(values: FloatArray) -> FloatArray:
+    """Ranks starting at 1, ties receive their average rank (as scipy's ``rankdata``)."""
+    x = np.asarray(values, dtype=np.float64)
+    order = np.argsort(x, kind="mergesort")
+    ranks = np.empty(len(x), dtype=np.float64)
+    sorted_x = x[order]
+    i = 0
+    while i < len(x):
+        j = i
+        while j + 1 < len(x) and sorted_x[j + 1] == sorted_x[i]:
+            j += 1
+        ranks[order[i : j + 1]] = (i + j) / 2.0 + 1.0
+        i = j + 1
+    return ranks
+
+
+def spearman(a: FloatArray, b: FloatArray) -> float:
+    """Spearman rank correlation; NaN when either input is constant."""
+    ra, rb = rankdata(a), rankdata(b)
+    if ra.std() == 0 or rb.std() == 0:
+        return float("nan")
+    return float(np.corrcoef(ra, rb)[0, 1])
+
+
+@dataclass(frozen=True, slots=True)
+class UncertaintyReport:
+    """How useful the predicted σ is.
+
+    * ``spearman`` — rank correlation between σ and the actual error (higher = σ ranks bad frames correctly).
+    * ``coverage_68/95`` — share of errors inside the predicted 68 % / 95 % ellipse (ideal: 0.68 / 0.95).
+    * ``sparsification`` — mean error after keeping only the most confident fraction of frames, i.e. what
+      gating on σ buys; ``oracle`` keeps the frames with the lowest *true* error (best possible ordering).
+    * ``ause`` — mean gap between the two curves (0 = σ orders frames perfectly).
+    """
+
+    n: int
+    mean_sigma: float
+    spearman: float
+    coverage_68: float
+    coverage_95: float
+    sparsification: dict[str, float]
+    oracle: dict[str, float]
+    ause: float
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "n": self.n,
+            "mean_sigma": self.mean_sigma,
+            "spearman": self.spearman,
+            "coverage_68": self.coverage_68,
+            "coverage_95": self.coverage_95,
+            "sparsification": self.sparsification,
+            "oracle": self.oracle,
+            "ause": self.ause,
+        }
+
+
+def uncertainty_report(
+    pred: FloatArray,
+    target: FloatArray,
+    log_var: FloatArray,
+    fractions: Sequence[float] = DEFAULT_FRACTIONS,
+) -> UncertaintyReport:
+    p = np.asarray(pred, dtype=np.float64)
+    t = np.asarray(target, dtype=np.float64)
+    lv = np.asarray(log_var, dtype=np.float64)
+    if not (p.shape == t.shape == lv.shape) or p.ndim != 2 or p.shape[1] != 2 or len(p) == 0:
+        raise ValueError(f"Expected matching non-empty (N, 2) arrays, got {p.shape}, {t.shape}, {lv.shape}")
+    if not all(0.0 < f <= 1.0 for f in fractions):
+        raise ValueError("fractions must be in (0, 1]")
+    errors = np.linalg.norm(p - t, axis=1)
+    sigma = sigma_from_log_var(lv)
+    mahalanobis_sq = ((t - p) ** 2 / np.exp(lv)).sum(axis=1)
+
+    def keep_best(score: FloatArray, fraction: float) -> float:
+        k = max(1, round(fraction * len(errors)))
+        return float(errors[np.argsort(score, kind="mergesort")[:k]].mean())
+
+    sparsification = {f"{f:.2f}": keep_best(sigma, f) for f in fractions}
+    oracle = {f"{f:.2f}": keep_best(errors, f) for f in fractions}
+    ause = float(np.mean([sparsification[k] - oracle[k] for k in sparsification]))
+    return UncertaintyReport(
+        n=len(errors),
+        mean_sigma=float(sigma.mean()),
+        spearman=spearman(sigma, errors),
+        coverage_68=float((mahalanobis_sq <= CHI2_2DOF_68).mean()),
+        coverage_95=float((mahalanobis_sq <= CHI2_2DOF_95).mean()),
+        sparsification=sparsification,
+        oracle=oracle,
+        ause=ause,
     )

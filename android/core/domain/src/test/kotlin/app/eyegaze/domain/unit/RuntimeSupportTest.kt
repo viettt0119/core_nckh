@@ -96,7 +96,7 @@ class BundleVerifierTest {
     private fun card(
         modelSha: String = BundleVerifier.sha256(model),
         format: String = "eyegaze-model-card-v1",
-        io: Int = 1,
+        io: Int = 2,
     ) = """
         {"format":"$format","model_file":"gaze_model.tflite","model_sha256":"$modelSha","spec_file":"preprocess_spec.json",
         "spec_sha256":"${BundleVerifier.sha256(spec)}","model_io_version":$io,"embedding_dim":64,"precision":"fp32",
@@ -119,17 +119,19 @@ class BundleVerifierTest {
         assertThrows<BundleException> { BundleVerifier.verify { files(null)[it] } }
         assertThrows<BundleException> { BundleVerifier.verify { files(card(modelSha = "0".repeat(64)))[it] } }
         assertThrows<BundleException> { BundleVerifier.verify { files(card(format = "other"))[it] } }
-        assertThrows<BundleException> { BundleVerifier.verify { files(card(io = 2))[it] } }
+        assertThrows<BundleException> { BundleVerifier.verify { files(card(io = 1))[it] } }
         assertThrows<BundleException> { BundleVerifier.verify { files("{")[it] } }
         assertThrows<BundleException> { BundleVerifier.verify { name -> if (name == "gaze_model.tflite") null else files(card())[name] } }
     }
 }
 
 class FramePipelineTest {
-    private class FakeModel : GazeModel {
+    private class FakeModel(
+        var logVar: Double = 0.0,
+    ) : GazeModel {
         override val embeddingDim = 2
 
-        override fun predict(inputs: ModelInputs) = GazePrediction(GazeCm(0.0, -6.0), floatArrayOf(0f, 0f))
+        override fun predict(inputs: ModelInputs) = GazePrediction(GazeCm(0.0, -6.0), doubleArrayOf(logVar, logVar), floatArrayOf(0f, 0f))
     }
 
     private fun observation(): FaceObservation {
@@ -177,9 +179,36 @@ class FramePipelineTest {
         assertTrue(last.metrics.totalMs > 0 && last.metrics.landmarkMs > 0 && last.metrics.gazeMs > 0)
         assertNotNull(last.selection.hoverCell)
 
+        assertEquals(1.0, last.sigmaCm!!, 1e-9) // log_var 0 → σ = 1 cm
+        assertTrue(last.selection.gazeReliable)
+
         faceVisible = false
         val lost = pipeline.process(CameraFrame(image, 21 * 33_333_333L))
         assertNull(lost.gaze)
+        assertNull(lost.sigmaCm)
         assertEquals(false, lost.selection.faceVisible)
+    }
+
+    @Test
+    fun `high predicted uncertainty marks frames unreliable`() {
+        val model = FakeModel(logVar = kotlin.math.ln(25.0)) // σ = 5 cm > default 4 cm
+        val obs = observation()
+        val pipeline =
+            FramePipeline(
+                landmarker = { FaceDetection(obs, 0.05, 0.05) },
+                estimator =
+                    GazeEstimator(
+                        Preprocessor(Fixtures.spec),
+                        model,
+                        UncalibratedMapper(ScreenGeometry.fromDpi(1080, 2340, 400.0, 400.0)),
+                    ),
+                engine = GazeSelectionEngine(CellGrid(2, 2)),
+            )
+        val image = Fixtures.randomImage(120, 160)
+        var last = pipeline.process(CameraFrame(image, 0))
+        for (k in 1..20) last = pipeline.process(CameraFrame(image, k * 33_333_333L))
+        assertEquals(5.0, last.sigmaCm!!, 1e-9)
+        assertEquals(false, last.selection.gazeReliable)
+        assertNull(last.selection.hoverCell) // unreliable frames never establish a hover
     }
 }
