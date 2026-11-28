@@ -96,13 +96,14 @@ class GazeEstimatorTest {
                         floatArrayOf(rnd.nextFloat(), rnd.nextFloat()),
                     )
                 features += calibrationFeatures(p, pose)
-                targets += doubleArrayOf(gx / 10 + 0.5, -gy / 20)
+                targets += doubleArrayOf(gx / 2 + 3.0, -gy) // screen cm (top-left origin)
                 groups += g
             }
         }
-        val mapper = CalibratedMapper(RidgeCalibrator.fit(features, targets, groups.toIntArray()))
+        val screen = ScreenGeometry(widthPx = 600, heightPx = 1500, pxPerCmX = 100.0, pxPerCmY = 100.0, cameraXCm = 3.0, cameraYCm = -0.5)
+        val mapper = CalibratedMapper(RidgeCalibrator.fit(features, targets, groups.toIntArray()), screen)
         val mapped = mapper.map(GazePrediction(GazeCm(2.0, -6.0), doubleArrayOf(0.0, 0.0), floatArrayOf(0.5f, 0.5f)), pose)
-        assertEquals(0.7, mapped.x, 0.02)
-        assertEquals(0.3, mapped.y, 0.02)
+        assertEquals(4.0 / 6.0, mapped.x, 0.02) // (2 / 2 + 3) cm of a 6 cm wide screen
+        assertEquals(6.0 / 15.0, mapped.y, 0.02)
     }
 }

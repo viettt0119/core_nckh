@@ -129,6 +129,7 @@ androidComponents {
 
 dependencies {
     implementation(project(":core:domain"))
+    implementation(project(":core:data"))
     implementation(project(":core:ml"))
     implementation(project(":core:camera"))
 

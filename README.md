@@ -5,7 +5,7 @@ communication board (AAC) that speaks phrases and typed messages, entirely offli
 A research project covering the full loop: dataset preparation, model training, rigorous evaluation,
 on-device deployment (LiteRT) and a user study — all on-device, no network permission.
 
-> **Status:** v2 rewrite in progress. Milestones M0–M6 (repo and CI, domain layer, dataset pipeline,
+> **Status:** v2 rewrite in progress. Milestones M0–M7 (repo and CI, domain layer, dataset pipeline,
 > model/training/evaluation, LiteRT export and golden fixtures, Android core domain, Android app) are done; results will be added once trained on the full dataset; see [Roadmap](#roadmap). The legacy v1 code is preserved at commit `db82694`.
 
 ## Repository layout
@@ -138,8 +138,8 @@ Details: [docs/architecture.md](docs/architecture.md) · [ADRs](docs/adr/) ·
 | M6 | Android app: CameraX, MediaPipe + LiteRT adapters, verified model bundle, Board screen with diagnostics | done |
 | A1 | Predicted gaze uncertainty (`gaze_log_var`, model_io v2): σ-gated selection, σ-adaptive smoothing, σ-weighted calibration, uncertainty metrics | done |
 | AAC | Vietnamese communication boards (3×2): offline speech, phrases, two-step keyboard with tone marks, validated board data | done |
-| M7 | Calibration flow (σ-weighted), profiles | next |
-| M8 | Evaluation mode + session export, laptop demo | |
+| M7 | On-device calibration (3×3×3, σ-weighted, screen cm, 5-point validation) and user profiles bound to model + screen | done |
+| M8 | Evaluation mode + session export, laptop demo | next |
 | M9 | Hardening, model card, results | |
 
 ## Data and license

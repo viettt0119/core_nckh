@@ -6,6 +6,7 @@ import app.eyegaze.domain.face.FaceObservation
 import app.eyegaze.domain.face.HeadPose
 import app.eyegaze.domain.filter.PointFilter
 import app.eyegaze.domain.geometry.GazeCm
+import app.eyegaze.domain.geometry.ScreenCm
 import app.eyegaze.domain.geometry.ScreenGeometry
 import app.eyegaze.domain.geometry.ScreenPoint
 import app.eyegaze.domain.preprocess.ModelInputs
@@ -98,21 +99,30 @@ public class UncalibratedMapper(
     ): ScreenPoint = screen.cameraCmToScreen(prediction.gazeCm)
 }
 
-/** After calibration: the per-user ridge model maps features straight to the screen. */
+/**
+ * After calibration: the per-user ridge model maps features straight to the screen plane in cm (top-left
+ * origin), which absorbs this device's camera position; cm keep calibration errors physical and isotropic.
+ */
 public class CalibratedMapper(
     private val model: RidgeModel,
+    private val screen: ScreenGeometry,
 ) : ScreenMapper {
     init {
         require(model.targetDim == 2) { "Calibration model must predict 2 screen coordinates" }
     }
 
+    public fun mapCm(
+        prediction: GazePrediction,
+        pose: HeadPose,
+    ): ScreenCm {
+        val p = model.predict(calibrationFeatures(prediction, pose))
+        return ScreenCm(p[0], p[1])
+    }
+
     override fun map(
         prediction: GazePrediction,
         pose: HeadPose,
-    ): ScreenPoint {
-        val p = model.predict(calibrationFeatures(prediction, pose))
-        return ScreenPoint(p[0], p[1])
-    }
+    ): ScreenPoint = screen.fromScreenCm(mapCm(prediction, pose))
 }
 
 public class GazeEstimate(

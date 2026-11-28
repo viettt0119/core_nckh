@@ -3,10 +3,10 @@ package app.eyegaze.domain.pipeline
 import app.eyegaze.domain.face.FaceObservation
 import app.eyegaze.domain.face.HeadPose
 import app.eyegaze.domain.gaze.GazeEstimator
+import app.eyegaze.domain.gaze.GazePrediction
+import app.eyegaze.domain.gaze.ScreenMapper
 import app.eyegaze.domain.geometry.ScreenPoint
 import app.eyegaze.domain.interaction.FrameSignal
-import app.eyegaze.domain.interaction.GazeSelectionEngine
-import app.eyegaze.domain.interaction.SelectionState
 import app.eyegaze.domain.preprocess.RgbImage
 
 /** One upright, un-mirrored camera frame. */
@@ -53,25 +53,45 @@ public data class PipelineMetrics(
     val totalMs: Double,
 )
 
-public data class GazeFrameResult(
-    val gaze: ScreenPoint?,
-    val rawGaze: ScreenPoint?,
-    /** Predicted gaze uncertainty in cm (ADR-0011); null when no face is visible. */
-    val sigmaCm: Double?,
-    val pose: HeadPose?,
-    val selection: SelectionState,
-    val metrics: PipelineMetrics,
-)
+/** Gaze estimate for a frame in which a face was found. */
+public class FaceGaze(
+    /** Smoothed gaze, normalized screen coordinates. */
+    public val gaze: ScreenPoint,
+    public val rawGaze: ScreenPoint,
+    /** Predicted gaze uncertainty in cm (ADR-0011). */
+    public val sigmaCm: Double,
+    public val reliable: Boolean,
+    public val pose: HeadPose,
+    /** Raw network output (needed by calibration). */
+    public val prediction: GazePrediction,
+    public val blinkLeft: Double,
+    public val blinkRight: Double,
+) {
+    /** Either eye noticeably closed: the gaze estimate of this frame is not trustworthy for calibration. */
+    public fun eyesClosing(threshold: Double = 0.5): Boolean = maxOf(blinkLeft, blinkRight) > threshold
+}
+
+/** Perception result for one camera frame; [face] is null when no face was found. */
+public class GazeFrame(
+    public val timeMs: Long,
+    public val face: FaceGaze?,
+    public val metrics: PipelineMetrics,
+) {
+    /** Input for [app.eyegaze.domain.interaction.GazeSelectionEngine]. */
+    public fun toSignal(): FrameSignal =
+        face?.let { FrameSignal(timeMs, it.gaze, it.blinkLeft, it.blinkRight, it.reliable) }
+            ?: FrameSignal(timeMs, null, 0.0, 0.0)
+}
 
 /**
- * Per-frame orchestration: landmarks → gaze estimate → look-to-select / blink-to-confirm.
+ * Per-frame perception: landmarks → gaze estimate (with uncertainty). Interaction (selection, calibration)
+ * is left to the screens, so one pipeline — one loaded model — serves them all.
  * Runs on the camera analysis thread; frames that arrive while it is busy are dropped upstream
  * (CameraX KEEP_ONLY_LATEST), which keeps latency bounded instead of queueing.
  */
 public class FramePipeline(
     private val landmarker: FaceLandmarkerPort,
     private val estimator: GazeEstimator,
-    private val engine: GazeSelectionEngine,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     private val landmarkLatency = LatencyTracker()
@@ -80,7 +100,15 @@ public class FramePipeline(
     private var lastFrameNanos: Long? = null
     private var fps = 0.0
 
-    public fun process(frame: CameraFrame): GazeFrameResult {
+    /** Screen mapping used from the next frame on (uncalibrated or a user's calibration). */
+    public var mapper: ScreenMapper
+        get() = estimator.mapper
+        set(value) {
+            estimator.mapper = value
+            estimator.reset()
+        }
+
+    public fun process(frame: CameraFrame): GazeFrame {
         val start = clockNanos()
         lastFrameNanos?.let { previous ->
             val dt = (frame.timestampNanos - previous) / 1e9
@@ -95,25 +123,24 @@ public class FramePipeline(
 
         if (detection == null) {
             estimator.reset()
-            val selection = engine.onFrame(FrameSignal(timeMs, null, 0.0, 0.0))
             totalLatency.record(clockNanos() - start)
-            return GazeFrameResult(null, null, null, null, selection, metrics())
+            return GazeFrame(timeMs, null, metrics())
         }
         val estimate = estimator.estimate(frame.image, detection.observation, frame.timestampNanos)
-        val afterGaze = clockNanos()
-        gazeLatency.record(afterGaze - afterLandmarks)
-        val signal =
-            FrameSignal(timeMs, estimate.smoothedScreen, detection.blinkLeft, detection.blinkRight, estimate.reliable)
-        val selection = engine.onFrame(signal)
+        gazeLatency.record(clockNanos() - afterLandmarks)
         totalLatency.record(clockNanos() - start)
-        return GazeFrameResult(
-            estimate.smoothedScreen,
-            estimate.rawScreen,
-            estimate.sigmaCm,
-            estimate.keypoints.pose,
-            selection,
-            metrics(),
-        )
+        val face =
+            FaceGaze(
+                gaze = estimate.smoothedScreen,
+                rawGaze = estimate.rawScreen,
+                sigmaCm = estimate.sigmaCm,
+                reliable = estimate.reliable,
+                pose = estimate.keypoints.pose,
+                prediction = estimate.prediction,
+                blinkLeft = detection.blinkLeft,
+                blinkRight = detection.blinkRight,
+            )
+        return GazeFrame(timeMs, face, metrics())
     }
 
     private fun metrics() =

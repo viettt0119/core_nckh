@@ -8,11 +8,11 @@ import app.eyegaze.domain.face.columnMajorToRowMajor
 import app.eyegaze.domain.gaze.GazeEstimator
 import app.eyegaze.domain.gaze.GazeModel
 import app.eyegaze.domain.gaze.GazePrediction
+import app.eyegaze.domain.gaze.ScreenMapper
 import app.eyegaze.domain.gaze.UncalibratedMapper
 import app.eyegaze.domain.geometry.GazeCm
 import app.eyegaze.domain.geometry.ScreenGeometry
-import app.eyegaze.domain.interaction.CellGrid
-import app.eyegaze.domain.interaction.GazeSelectionEngine
+import app.eyegaze.domain.geometry.ScreenPoint
 import app.eyegaze.domain.pipeline.CameraFrame
 import app.eyegaze.domain.pipeline.FaceDetection
 import app.eyegaze.domain.pipeline.FramePipeline
@@ -153,62 +153,66 @@ class FramePipelineTest {
         return FaceObservation(lm, Fixtures.transform(HeadPose(0.0, 0.0, 0.0)), 120, 160)
     }
 
-    @Test
-    fun `face and no face frames produce metrics and selection state`() {
-        var now = 0L
-        var faceVisible = true
+    private fun pipeline(
+        model: FakeModel,
+        faceVisible: () -> Boolean = { true },
+        clock: () -> Long = System::nanoTime,
+    ): FramePipeline {
         val obs = observation()
-        val pipeline =
-            FramePipeline(
-                landmarker = { if (faceVisible) FaceDetection(obs, 0.05, 0.05) else null },
-                estimator =
-                    GazeEstimator(
-                        Preprocessor(Fixtures.spec),
-                        FakeModel(),
-                        UncalibratedMapper(ScreenGeometry.fromDpi(1080, 2340, 400.0, 400.0)),
-                    ),
-                engine = GazeSelectionEngine(CellGrid(2, 2)),
-                clockNanos = { now.also { now += 1_000_000 } },
-            )
+        return FramePipeline(
+            landmarker = { if (faceVisible()) FaceDetection(obs, 0.05, 0.6) else null },
+            estimator =
+                GazeEstimator(
+                    Preprocessor(Fixtures.spec),
+                    model,
+                    UncalibratedMapper(ScreenGeometry.fromDpi(1080, 2340, 400.0, 400.0)),
+                ),
+            clockNanos = clock,
+        )
+    }
+
+    @Test
+    fun `face and no face frames produce gaze, uncertainty and metrics`() {
+        var now = 0L
+        var visible = true
+        val p = pipeline(FakeModel(), { visible }, { now.also { now += 1_000_000 } })
         val image = Fixtures.randomImage(120, 160)
-        var last = pipeline.process(CameraFrame(image, 0))
-        for (k in 1..20) last = pipeline.process(CameraFrame(image, k * 33_333_333L))
-        assertNotNull(last.gaze)
-        assertTrue(last.selection.faceVisible)
+        var last = p.process(CameraFrame(image, 0))
+        for (k in 1..20) last = p.process(CameraFrame(image, k * 33_333_333L))
+        val face = assertNotNull(last.face)
+        assertEquals(20 * 33_333_333L / 1_000_000, last.timeMs)
         assertEquals(30.0, last.metrics.fps, 0.5)
         assertTrue(last.metrics.totalMs > 0 && last.metrics.landmarkMs > 0 && last.metrics.gazeMs > 0)
-        assertNotNull(last.selection.hoverCell)
+        assertEquals(1.0, face.sigmaCm, 1e-9) // log_var 0 → σ = 1 cm
+        assertTrue(face.reliable)
+        assertTrue(face.eyesClosing()) // right eye blendshape 0.6 > 0.5
+        assertEquals(-6.0, face.prediction.gazeCm.y)
+        val signal = last.toSignal()
+        assertEquals(face.gaze, signal.gaze)
+        assertTrue(signal.reliable)
 
-        assertEquals(1.0, last.sigmaCm!!, 1e-9) // log_var 0 → σ = 1 cm
-        assertTrue(last.selection.gazeReliable)
-
-        faceVisible = false
-        val lost = pipeline.process(CameraFrame(image, 21 * 33_333_333L))
-        assertNull(lost.gaze)
-        assertNull(lost.sigmaCm)
-        assertEquals(false, lost.selection.faceVisible)
+        visible = false
+        val lost = p.process(CameraFrame(image, 21 * 33_333_333L))
+        assertNull(lost.face)
+        assertNull(lost.toSignal().gaze)
     }
 
     @Test
     fun `high predicted uncertainty marks frames unreliable`() {
-        val model = FakeModel(logVar = kotlin.math.ln(25.0)) // σ = 5 cm > default 4 cm
-        val obs = observation()
-        val pipeline =
-            FramePipeline(
-                landmarker = { FaceDetection(obs, 0.05, 0.05) },
-                estimator =
-                    GazeEstimator(
-                        Preprocessor(Fixtures.spec),
-                        model,
-                        UncalibratedMapper(ScreenGeometry.fromDpi(1080, 2340, 400.0, 400.0)),
-                    ),
-                engine = GazeSelectionEngine(CellGrid(2, 2)),
-            )
+        val p = pipeline(FakeModel(logVar = kotlin.math.ln(25.0))) // σ = 5 cm > default 4 cm
+        val frame = p.process(CameraFrame(Fixtures.randomImage(120, 160), 0))
+        assertEquals(5.0, frame.face!!.sigmaCm, 1e-9)
+        assertEquals(false, frame.toSignal().reliable)
+    }
+
+    @Test
+    fun `swapping the mapper changes the screen mapping`() {
+        val p = pipeline(FakeModel())
         val image = Fixtures.randomImage(120, 160)
-        var last = pipeline.process(CameraFrame(image, 0))
-        for (k in 1..20) last = pipeline.process(CameraFrame(image, k * 33_333_333L))
-        assertEquals(5.0, last.sigmaCm!!, 1e-9)
-        assertEquals(false, last.selection.gazeReliable)
-        assertNull(last.selection.hoverCell) // unreliable frames never establish a hover
+        val before = p.process(CameraFrame(image, 0)).face!!.gaze
+        p.mapper = ScreenMapper { _, _ -> ScreenPoint(0.25, 0.75) }
+        val after = p.process(CameraFrame(image, 33_000_000)).face!!.gaze
+        assertTrue(before != after)
+        assertEquals(ScreenPoint(0.25, 0.75), after) // filter was reset, so no blending with the old mapping
     }
 }

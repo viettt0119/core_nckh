@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "eyegaze-android"
 
 include(":core:domain") // pure Kotlin/JVM: builds and tests without the Android SDK
+include(":core:data") // pure Kotlin/JVM persistence adapters
 
 // Android modules need the SDK; without it, :core:domain (all domain logic + golden parity tests) still builds.
 val localProperties = file("local.properties")
@@ -26,5 +27,5 @@ val androidSdkAvailable =
 if (androidSdkAvailable) {
     include(":core:ml", ":core:camera", ":app")
 } else {
-    logger.lifecycle("Android SDK not found: configuring only :core:domain")
+    logger.lifecycle("Android SDK not found: configuring only the JVM modules (:core:domain, :core:data)")
 }

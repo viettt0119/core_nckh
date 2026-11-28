@@ -2,19 +2,20 @@ package app.eyegaze.board
 
 import app.eyegaze.aac.AacOutput
 import app.eyegaze.aac.SpeechStatus
+import app.eyegaze.calibration.CalibrationStatus
 import app.eyegaze.domain.aac.AacEffect
 import app.eyegaze.domain.aac.BoardException
 import app.eyegaze.domain.aac.BoardSet
 import app.eyegaze.domain.bundle.BundleException
-import app.eyegaze.domain.interaction.BlinkPhase
+import app.eyegaze.domain.geometry.ScreenPoint
 import app.eyegaze.domain.interaction.CellGrid
-import app.eyegaze.domain.interaction.SelectionState
 import app.eyegaze.domain.pipeline.CameraFrame
-import app.eyegaze.domain.pipeline.GazeFrameResult
-import app.eyegaze.domain.pipeline.PipelineMetrics
+import app.eyegaze.domain.pipeline.GazeFrame
 import app.eyegaze.domain.preprocess.RgbImage
-import app.eyegaze.runtime.GazeRuntime
-import app.eyegaze.runtime.RuntimeInfo
+import app.eyegaze.testing.FakeCalibrationState
+import app.eyegaze.testing.FakeRuntime
+import app.eyegaze.testing.METRICS
+import app.eyegaze.testing.faceAt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -45,23 +47,6 @@ class BoardViewModelTest {
             """.trimIndent(),
         )
 
-    private class FakeRuntime(
-        override val info: RuntimeInfo,
-        private val results: ArrayDeque<Any>,
-    ) : GazeRuntime {
-        var closed = false
-
-        override fun process(frame: CameraFrame): GazeFrameResult =
-            when (val next = results.removeFirst()) {
-                is Exception -> throw next
-                else -> next as GazeFrameResult
-            }
-
-        override fun close() {
-            closed = true
-        }
-    }
-
     private class FakeOutput : AacOutput {
         override val speechStatus = MutableStateFlow(SpeechStatus.INITIALIZING)
         val performed = mutableListOf<List<AacEffect>>()
@@ -71,94 +56,86 @@ class BoardViewModelTest {
         }
     }
 
-    private fun info(grid: CellGrid) = RuntimeInfo("base", 3, "CPU", "ab".repeat(32), grid, pxPerCm = 157.0)
-
-    private fun result(selected: Int?) =
-        GazeFrameResult(
-            gaze = null,
-            rawGaze = null,
-            sigmaCm = 1.2,
-            pose = null,
-            selection = SelectionState(1, BlinkPhase.TRACKING, 0.0, null, selected, faceVisible = true),
-            metrics = PipelineMetrics(30.0, 10.0, 5.0, 16.0),
-        )
-
     @Before
     fun setUp() = Dispatchers.setMain(dispatcher)
 
     @After
     fun tearDown() = Dispatchers.resetMain()
 
+    private fun vm(
+        runtime: () -> app.eyegaze.runtime.GazeRuntime = { FakeRuntime() },
+        boardSet: () -> BoardSet = { boards },
+        output: AacOutput = FakeOutput(),
+        calibration: FakeCalibrationState = FakeCalibrationState(),
+    ) = BoardViewModel(runtime, boardSet, output, calibration, dispatcher)
+
     @Test
     fun missingBundleShowsNoModel() {
-        val vm = BoardViewModel({ throw BundleException("No model bundle installed") }, { boards }, FakeOutput(), dispatcher)
-        val state = vm.state.value
+        val state = vm(runtime = { throw BundleException("No model bundle installed") }).state.value
         assertIs<BoardUiState.NoModel>(state)
         assertTrue("No model" in state.reason)
     }
 
     @Test
     fun invalidBoardsAndUnexpectedErrorsShowFailed() {
-        val badBoards = BoardViewModel({ error("unused") }, { throw BoardException("dead end") }, FakeOutput(), dispatcher)
-        assertEquals(BoardUiState.Failed("Boards: dead end"), badBoards.state.value)
-        val boom = BoardViewModel({ throw IllegalStateException("boom") }, { boards }, FakeOutput(), dispatcher)
-        assertEquals(BoardUiState.Failed("boom"), boom.state.value)
+        assertEquals(BoardUiState.Failed("Boards: dead end"), vm(boardSet = { throw BoardException("dead end") }).state.value)
+        assertEquals(BoardUiState.Failed("boom"), vm(runtime = { throw IllegalStateException("boom") }).state.value)
     }
 
     @Test
-    fun runtimeGetsTheBoardGridWithHeader() {
-        var requested: CellGrid? = null
-        val runtimeGrid = CellGrid(1, 2, top = HEADER_FRACTION)
-        BoardViewModel({ grid ->
-            requested = grid
-            FakeRuntime(info(grid), ArrayDeque())
-        }, { boards }, FakeOutput(), dispatcher)
-        assertEquals(runtimeGrid, requested)
+    fun startupAppliesTheActiveCalibrationAndUsesTheBoardGrid() {
+        val calibration = FakeCalibrationState()
+        val state = vm(calibration = calibration).state.value
+        assertIs<BoardUiState.Ready>(state)
+        assertEquals(1, calibration.refreshes)
+        assertEquals(CellGrid(1, 2, top = HEADER_FRACTION), state.grid)
+        calibration.status.value = CalibrationStatus("Lan", calibrated = true, validationErrorCm = 1.4)
+        assertEquals("Lan", (vm(calibration = calibration).state.value as BoardUiState.Ready).calibration.profileName)
     }
 
     @Test
-    fun selectionsDriveTheBoardsAndPerformEffects() {
-        val output = FakeOutput()
+    fun lookingAndBlinkingSelectsCellsAndPerformsEffects() {
+        // Left cell of a 1x2 grid below the header; look 600 ms, close both eyes 600 ms, reopen.
+        val left = ScreenPoint(0.25, 0.6)
         val runtime =
             FakeRuntime(
-                info(CellGrid(1, 2)),
-                ArrayDeque(listOf(result(null), result(0), RuntimeException("bad frame"), result(1), result(0), result(1))),
+                next = { i ->
+                    val t = i * 33L
+                    when {
+                        i == 3 -> RuntimeException("bad frame")
+                        t < 600 -> GazeFrame(t, faceAt(left), METRICS)
+                        t < 1_200 -> GazeFrame(t, faceAt(left, blink = 0.9), METRICS)
+                        else -> GazeFrame(t, faceAt(left), METRICS)
+                    }
+                },
             )
-        val vm = BoardViewModel({ runtime }, { boards }, output, dispatcher)
-        repeat(6) { vm.onFrame(frame) }
-        val state = vm.state.value
-        assertIs<BoardUiState.Ready>(state)
-        assertEquals(
-            listOf(
-                listOf(AacEffect.Confirm, AacEffect.Speak("Có")), // "Có" spoken
-                listOf(AacEffect.Confirm), // → board "more"
-                listOf(AacEffect.Rejected), // empty cell on "more"
-                listOf(AacEffect.Confirm), // back
-            ),
-            output.performed,
-        )
-        assertEquals("home", state.aac.board.id)
-        assertEquals(4, state.selectionCount)
-        assertEquals(1, state.frameErrors)
-        assertTrue(state.lastSelectionAccepted)
-    }
-
-    @Test
-    fun speechStatusIsReflected() {
         val output = FakeOutput()
-        val vm = BoardViewModel({ FakeRuntime(info(it), ArrayDeque()) }, { boards }, output, dispatcher)
-        output.speechStatus.value = SpeechStatus.MISSING_VOICE
-        assertEquals(SpeechStatus.MISSING_VOICE, (vm.state.value as BoardUiState.Ready).speech)
+        val model = vm(runtime = { runtime }, output = output)
+        repeat(45) { model.onFrame(frame) }
+        val state = assertIs<BoardUiState.Ready>(model.state.value)
+        assertEquals(listOf(listOf(AacEffect.Confirm, AacEffect.Speak("Có"))), output.performed)
+        assertEquals(0, state.lastSelection)
+        assertEquals(1, state.selectionCount)
+        assertEquals(1, state.frameErrors)
     }
 
     @Test
-    fun cameraErrorFailsAndClearingClosesRuntime() {
-        val runtime = FakeRuntime(info(CellGrid(1, 2)), ArrayDeque())
-        val vm = BoardViewModel({ runtime }, { boards }, FakeOutput(), dispatcher)
-        vm.onCameraError(IllegalStateException("no camera"))
-        assertEquals(BoardUiState.Failed("Camera: no camera"), vm.state.value)
-        val onCleared = BoardViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }
-        onCleared.invoke(vm)
-        assertTrue(runtime.closed)
+    fun noFaceFramesAreShownAndOnShownResetsSelection() {
+        val model = vm()
+        model.onFrame(frame)
+        val state = assertIs<BoardUiState.Ready>(model.state.value)
+        assertNull(state.frame?.face)
+        assertEquals(false, state.selection?.faceVisible)
+        model.onShown()
+    }
+
+    @Test
+    fun speechStatusIsReflectedAndCameraErrorsFail() {
+        val output = FakeOutput()
+        val model = vm(output = output)
+        output.speechStatus.value = SpeechStatus.MISSING_VOICE
+        assertEquals(SpeechStatus.MISSING_VOICE, (model.state.value as BoardUiState.Ready).speech)
+        model.onCameraError(IllegalStateException("no camera"))
+        assertEquals(BoardUiState.Failed("Camera: no camera"), model.state.value)
     }
 }

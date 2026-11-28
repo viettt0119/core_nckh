@@ -36,14 +36,14 @@ test:  ## Run the test suite
 
 check: lint typecheck test  ## Everything CI runs for research/
 
-android-check:  ## Android :core:domain — ktlint + JVM unit and golden parity tests
-	cd android && ./gradlew :core:domain:check --no-daemon
+android-check:  ## Android JVM modules (:core:domain, :core:data) — ktlint + unit and golden parity tests
+	cd android && ./gradlew :core:domain:check :core:data:check --no-daemon
 
 android-format:  ## Apply ktlint formatting to Android sources
 	cd android && ./gradlew ktlintFormat --no-daemon
 
 android-app:  ## Full Android verification + debug APK (needs ANDROID_HOME); BUNDLE=path/to/bundle to package a model
-	cd android && ./gradlew ktlintCheck testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon $(if $(BUNDLE),-Peyegaze.bundle=$(abspath $(BUNDLE)),)
+	cd android && ./gradlew ktlintCheck :core:data:test testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon $(if $(BUNDLE),-Peyegaze.bundle=$(abspath $(BUNDLE)),)
 
 models:  ## Download the MediaPipe Face Landmarker model into models/
 	mkdir -p models

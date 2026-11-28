@@ -27,6 +27,12 @@ public data class ScreenPoint(
     val y: Double,
 )
 
+/** A point on the screen plane in cm: origin at the screen's top-left corner, +x right, +y down. */
+public data class ScreenCm(
+    val x: Double,
+    val y: Double,
+)
+
 /** Gaze in camera space (cm): origin at the front camera, +x right, +y up (GazeCapture XCam/YCam). */
 public data class GazeCm(
     val x: Double,
@@ -55,6 +61,10 @@ public data class ScreenGeometry(
 
     public fun cameraCmToScreen(gaze: GazeCm): ScreenPoint =
         ScreenPoint((cameraXCm + gaze.x) / widthCm, (cameraYCm - gaze.y) / heightCm)
+
+    public fun toScreenCm(point: ScreenPoint): ScreenCm = ScreenCm(point.x * widthCm, point.y * heightCm)
+
+    public fun fromScreenCm(point: ScreenCm): ScreenPoint = ScreenPoint(point.x / widthCm, point.y / heightCm)
 
     public fun screenToCameraCm(point: ScreenPoint): GazeCm =
         GazeCm(point.x * widthCm - cameraXCm, cameraYCm - point.y * heightCm)

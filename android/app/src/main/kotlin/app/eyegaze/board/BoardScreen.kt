@@ -2,6 +2,7 @@ package app.eyegaze.board
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -20,9 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,16 +49,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.eyegaze.R
 import app.eyegaze.aac.SpeechStatus
-import app.eyegaze.camera.FrontCameraSource
+import app.eyegaze.calibration.CalibrationRoute
 import app.eyegaze.domain.aac.AacAction
 import app.eyegaze.domain.aac.Cell
 import app.eyegaze.domain.interaction.BlinkPhase
-import kotlinx.coroutines.awaitCancellation
+import app.eyegaze.profiles.ProfilesRoute
+import app.eyegaze.ui.CameraEffect
 import java.util.Locale
+
+/** Top-level screens; a tiny state-based navigation is enough for three screens. */
+private sealed interface Screen {
+    data object Board : Screen
+
+    data object Profiles : Screen
+
+    data class Calibrate(
+        val profileId: String,
+    ) : Screen
+}
 
 @Composable
 fun AppRoot() {
@@ -66,9 +80,7 @@ fun AppRoot() {
         )
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    if (granted) {
-        BoardRoute()
-    } else {
+    if (!granted) {
         Message(
             title = stringResource(R.string.camera_permission_title),
             body = stringResource(R.string.camera_permission_body),
@@ -77,31 +89,43 @@ fun AppRoot() {
                     R.string.camera_permission_grant,
                 ) to { launcher.launch(Manifest.permission.CAMERA) },
         )
+        return
+    }
+    var screenKey by rememberSaveable { mutableStateOf("board") }
+    val screen: Screen =
+        when {
+            screenKey == "profiles" -> Screen.Profiles
+            screenKey.startsWith("calibrate:") -> Screen.Calibrate(screenKey.removePrefix("calibrate:"))
+            else -> Screen.Board
+        }
+    when (screen) {
+        Screen.Board -> BoardRoute(onOpenProfiles = { screenKey = "profiles" })
+        Screen.Profiles -> {
+            BackHandler { screenKey = "board" }
+            ProfilesRoute(onBack = { screenKey = "board" }, onCalibrate = { id -> screenKey = "calibrate:$id" })
+        }
+        is Screen.Calibrate -> {
+            BackHandler { screenKey = "profiles" }
+            CalibrationRoute(profileId = screen.profileId, onClose = { screenKey = "profiles" }, onSaved = {
+                screenKey =
+                    "board"
+            })
+        }
     }
 }
 
 @Composable
-fun BoardRoute(viewModel: BoardViewModel = hiltViewModel()) {
+fun BoardRoute(
+    onOpenProfiles: () -> Unit,
+    viewModel: BoardViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val camera = remember { FrontCameraSource(context.applicationContext) }
-    val ready = state is BoardUiState.Ready
-    LaunchedEffect(ready, lifecycleOwner) {
-        if (!ready) return@LaunchedEffect
-        val handle =
-            try {
-                camera.bind(lifecycleOwner, viewModel::onFrame, viewModel::onCameraError)
-            } catch (e: Exception) {
-                viewModel.onCameraError(e)
-                return@LaunchedEffect
-            }
-        try {
-            awaitCancellation()
-        } finally {
-            handle.close()
-        }
-    }
+    LaunchedEffect(Unit) { viewModel.onShown() }
+    CameraEffect(
+        enabled = state is BoardUiState.Ready,
+        onFrame = viewModel::onFrame,
+        onError = viewModel::onCameraError,
+    )
     when (val s = state) {
         BoardUiState.Loading -> Loading()
         is BoardUiState.NoModel ->
@@ -110,14 +134,17 @@ fun BoardRoute(viewModel: BoardViewModel = hiltViewModel()) {
                 stringResource(R.string.no_model_body, s.reason),
             )
         is BoardUiState.Failed -> Message(stringResource(R.string.failed_title), s.reason)
-        is BoardUiState.Ready -> Board(s)
+        is BoardUiState.Ready -> Board(s, onOpenProfiles)
     }
 }
 
 @Composable
-private fun Board(state: BoardUiState.Ready) {
+private fun Board(
+    state: BoardUiState.Ready,
+    onOpenProfiles: () -> Unit,
+) {
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
-    val selection = state.frame?.selection
+    val selection = state.selection
     val flash = remember { Animatable(0f) }
     LaunchedEffect(state.selectionCount) {
         if (state.selectionCount > 0) {
@@ -125,11 +152,11 @@ private fun Board(state: BoardUiState.Ready) {
             flash.animateTo(0f, tween(durationMillis = 700))
         }
     }
-    val primary = MaterialTheme.colorScheme.primary
     val colors = MaterialTheme.colorScheme
     val flashColor = if (state.lastSelectionAccepted) colors.tertiary else colors.error
     val board = state.aac.board
-    val grid = state.info.grid
+    val grid = state.grid
+    val face = state.frame?.face
     Box(
         Modifier
             .fillMaxSize()
@@ -138,23 +165,20 @@ private fun Board(state: BoardUiState.Ready) {
     ) {
         // Header and grid use the same split as CellGrid(top = HEADER_FRACTION), so drawn and gaze cells coincide.
         Column(Modifier.fillMaxSize()) {
-            Header(state, Modifier.fillMaxWidth().weight(HEADER_FRACTION.toFloat()))
+            Header(state, onOpenProfiles, Modifier.fillMaxWidth().weight(HEADER_FRACTION.toFloat()))
             Column(Modifier.fillMaxWidth().weight((1.0 - HEADER_FRACTION).toFloat())) {
                 for (row in 0 until grid.rows) {
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         for (col in 0 until grid.cols) {
                             val index = row * grid.cols + col
-                            val cell = board.cells.getOrNull(index)
                             CellView(
-                                cell = cell,
+                                cell = board.cells.getOrNull(index),
                                 hovered = selection?.hoverCell == index,
                                 locked = selection?.lockedCell == index,
                                 blinkProgress =
                                     selection
-                                        ?.takeIf {
-                                            it.lockedCell == index &&
-                                                it.phase != BlinkPhase.TRACKING
-                                        }?.blinkProgress,
+                                        ?.takeIf { it.lockedCell == index && it.phase != BlinkPhase.TRACKING }
+                                        ?.blinkProgress,
                                 flash = if (state.lastSelection == index) flash.value else 0f,
                                 flashColor = flashColor,
                                 modifier = Modifier.weight(1f).fillMaxSize(),
@@ -164,15 +188,18 @@ private fun Board(state: BoardUiState.Ready) {
                 }
             }
         }
-        state.frame?.gaze?.let { gaze ->
+        face?.let { f ->
             // Cursor radius = predicted 1σ at its physical size on this screen (ADR-0011).
-            val sigmaPx = ((state.frame.sigmaCm ?: 0.0) * state.info.pxPerCm).toFloat().coerceIn(24f, 240f)
-            val cursor = if (selection?.gazeReliable != false) primary else MaterialTheme.colorScheme.error
+            val sigmaPx = (f.sigmaCm * state.info.pxPerCm).toFloat().coerceIn(24f, 240f)
+            val cursor = if (f.reliable) colors.primary else colors.error
             Canvas(Modifier.fillMaxSize()) {
                 val center =
                     androidx.compose.ui.geometry.Offset(
-                        (gaze.x * size.width).toFloat(),
-                        (gaze.y * size.height).toFloat(),
+                        (f.gaze.x * size.width).toFloat(),
+                        (
+                            f.gaze.y *
+                                size.height
+                        ).toFloat(),
                     )
                 drawCircle(cursor.copy(alpha = 0.18f), radius = sigmaPx, center = center)
                 drawCircle(cursor, radius = sigmaPx, center = center, style = Stroke(width = 3f))
@@ -184,16 +211,8 @@ private fun Board(state: BoardUiState.Ready) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             when {
-                selection?.faceVisible == false ->
-                    Banner(
-                        stringResource(R.string.no_face),
-                        MaterialTheme.colorScheme.error,
-                    )
-                selection?.gazeReliable == false ->
-                    Banner(
-                        stringResource(R.string.gaze_unreliable),
-                        MaterialTheme.colorScheme.error,
-                    )
+                state.frame != null && face == null -> Banner(stringResource(R.string.no_face), colors.error)
+                face?.reliable == false -> Banner(stringResource(R.string.gaze_unreliable), colors.error)
             }
         }
         if (showDiagnostics) Diagnostics(state, Modifier.align(Alignment.TopStart))
@@ -203,6 +222,7 @@ private fun Board(state: BoardUiState.Ready) {
 @Composable
 private fun Header(
     state: BoardUiState.Ready,
+    onOpenProfiles: () -> Unit,
     modifier: Modifier,
 ) {
     val aac = state.aac
@@ -210,7 +230,21 @@ private fun Header(
         modifier.background(MaterialTheme.colorScheme.secondary).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(aac.board.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                aac.board.title,
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            CalibrationChip(state)
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = onOpenProfiles,
+            ) { Text(stringResource(R.string.profiles_button), color = Color.White) }
+        }
         if (aac.board.showMessage || aac.message.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             Text(
@@ -246,6 +280,27 @@ private fun Header(
             else -> Unit
         }
     }
+}
+
+@Composable
+private fun CalibrationChip(state: BoardUiState.Ready) {
+    val c = state.calibration
+    val (text, color) =
+        when {
+            c.calibrated ->
+                stringResource(R.string.calibrated_chip, c.profileName.orEmpty(), c.validationErrorCm ?: 0.0) to
+                    Color(0xFF7BE0A6)
+            c.stale -> stringResource(R.string.calibration_stale_chip) to Color(0xFFFFD166)
+            else -> stringResource(R.string.uncalibrated_chip) to Color(0xFFFFD166)
+        }
+    Text(
+        text,
+        color = color,
+        fontSize = 13.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.width(150.dp),
+    )
 }
 
 @Composable
@@ -307,7 +362,7 @@ private fun Diagnostics(
     modifier: Modifier,
 ) {
     val m = state.frame?.metrics
-    val pose = state.frame?.pose
+    val face = state.frame?.face
     val lines =
         listOfNotNull(
             with(state.info) { "model $modelRun @$modelEpoch · $accelerator · spec ${specSha256.take(8)}" },
@@ -321,14 +376,26 @@ private fun Diagnostics(
                     it.totalMs,
                 )
             },
-            pose?.let { String.format(Locale.US, "pose pitch %.2f yaw %.2f roll %.2f rad", it.pitch, it.yaw, it.roll) },
-            state.frame?.rawGaze?.let { String.format(Locale.US, "raw gaze %.3f, %.3f", it.x, it.y) },
-            state.frame?.sigmaCm?.let { sigma ->
-                val label = if (state.frame.selection.gazeReliable) "reliable" else "UNRELIABLE"
-                String.format(Locale.US, "sigma %.2f cm · %s", sigma, label)
+            face?.let {
+                String.format(
+                    Locale.US,
+                    "pose pitch %.2f yaw %.2f roll %.2f rad",
+                    it.pose.pitch,
+                    it.pose.yaw,
+                    it.pose.roll,
+                )
             },
-            state.frame?.selection?.let { "phase ${it.phase} · hover ${it.hoverCell} · locked ${it.lockedCell}" },
-            "board ${state.aac.board.id} · speech ${state.speech}",
+            face?.let { String.format(Locale.US, "raw gaze %.3f, %.3f", it.rawGaze.x, it.rawGaze.y) },
+            face?.let {
+                String.format(
+                    Locale.US,
+                    "sigma %.2f cm · %s",
+                    it.sigmaCm,
+                    if (it.reliable) "reliable" else "UNRELIABLE",
+                )
+            },
+            state.selection?.let { "phase ${it.phase} · hover ${it.hoverCell} · locked ${it.lockedCell}" },
+            "board ${state.aac.board.id} · speech ${state.speech} · calibrated ${state.calibration.calibrated}",
             "frame errors ${state.frameErrors}",
         )
     Column(modifier.padding(12.dp).background(Color(0xCC0B1F33), MaterialTheme.shapes.small).padding(10.dp)) {
@@ -337,7 +404,7 @@ private fun Diagnostics(
 }
 
 @Composable
-private fun Banner(
+internal fun Banner(
     text: String,
     color: Color,
 ) {
@@ -368,13 +435,14 @@ private fun Loading() {
 }
 
 @Composable
-private fun Message(
+internal fun Message(
     title: String,
     body: String,
     action: Pair<String, () -> Unit>? = null,
+    secondary: Pair<String, () -> Unit>? = null,
 ) {
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxSize().background(Color.White).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -384,6 +452,10 @@ private fun Message(
         action?.let { (label, onClick) ->
             Spacer(Modifier.height(24.dp))
             Button(onClick = onClick) { Text(label) }
+        }
+        secondary?.let { (label, onClick) ->
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onClick) { Text(label) }
         }
     }
 }

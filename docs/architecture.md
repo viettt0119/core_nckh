@@ -128,6 +128,22 @@ flowchart LR
 
 `VietnameseText.applyTone` puts tones on the last word (qu/gi, modified vowels, open/closed syllables).
 
+## Calibration and profiles (M7)
+
+```mermaid
+flowchart LR
+    CAM[Camera frames] --> RT[GazeRuntime<br/>shared perception pipeline]
+    RT -->|GazeFrame| BVM[BoardViewModel<br/>GazeSelectionEngine + AacSession]
+    RT -->|GazeFrame| CVM[CalibrationViewModel<br/>CalibrationSession]
+    CVM -->|3×3×3 targets · settle 0.5 s · collect 1 s| FIT[σ-weighted ridge<br/>→ screen cm]
+    FIT --> VAL[5 unseen validation points<br/>calibrated vs uncalibrated cm]
+    VAL -->|save| PS[(profiles.json<br/>:core:data JsonProfileStore)]
+    PS --> AC[ActiveCalibration<br/>model SHA + screen must match]
+    AC -->|CalibratedMapper or UncalibratedMapper| RT
+```
+
+The runtime only perceives; selection and calibration live in the screens, so one loaded model serves both.
+
 ## Per-frame pipeline (Android)
 
 ```mermaid

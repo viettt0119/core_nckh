@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import app.eyegaze.aac.AacOutput
 import app.eyegaze.aac.BoardSource
 import app.eyegaze.aac.SpeechStatus
+import app.eyegaze.calibration.CalibrationState
+import app.eyegaze.calibration.CalibrationStatus
 import app.eyegaze.di.DefaultDispatcher
 import app.eyegaze.domain.aac.AacEffect
 import app.eyegaze.domain.aac.AacSession
@@ -13,11 +15,13 @@ import app.eyegaze.domain.aac.AacState
 import app.eyegaze.domain.aac.BoardException
 import app.eyegaze.domain.bundle.BundleException
 import app.eyegaze.domain.interaction.CellGrid
+import app.eyegaze.domain.interaction.GazeSelectionEngine
+import app.eyegaze.domain.interaction.SelectionState
 import app.eyegaze.domain.pipeline.CameraFrame
-import app.eyegaze.domain.pipeline.GazeFrameResult
+import app.eyegaze.domain.pipeline.GazeFrame
 import app.eyegaze.runtime.GazeRuntime
-import app.eyegaze.runtime.GazeRuntimeFactory
 import app.eyegaze.runtime.RuntimeInfo
+import app.eyegaze.runtime.RuntimeProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,9 +47,12 @@ sealed interface BoardUiState {
 
     data class Ready(
         val info: RuntimeInfo,
+        val grid: CellGrid,
         val aac: AacState,
         val speech: SpeechStatus = SpeechStatus.INITIALIZING,
-        val frame: GazeFrameResult? = null,
+        val calibration: CalibrationStatus = CalibrationStatus(),
+        val frame: GazeFrame? = null,
+        val selection: SelectionState? = null,
         /** Last selected cell, whether it did something, and a counter so repeated selections still animate. */
         val lastSelection: Int? = null,
         val lastSelectionAccepted: Boolean = true,
@@ -58,9 +65,10 @@ sealed interface BoardUiState {
 class BoardViewModel
     @Inject
     constructor(
-        private val factory: GazeRuntimeFactory,
+        private val runtimes: RuntimeProvider,
         private val boards: BoardSource,
         private val output: AacOutput,
+        private val calibration: CalibrationState,
         @DefaultDispatcher private val dispatcher: CoroutineDispatcher,
     ) : ViewModel() {
         private val _state = MutableStateFlow<BoardUiState>(BoardUiState.Loading)
@@ -68,18 +76,30 @@ class BoardViewModel
 
         @Volatile private var runtime: GazeRuntime? = null
         private var session: AacSession? = null
-        private val sessionLock = Any()
+        private var engine: GazeSelectionEngine? = null
+        private val lock = Any()
 
         init {
             viewModelScope.launch(dispatcher) {
                 _state.value =
                     try {
                         val boardSet = boards.load()
-                        val created = factory.create(CellGrid(boardSet.rows, boardSet.cols, top = HEADER_FRACTION))
+                        val rt = runtimes.get()
+                        calibration.refresh()
+                        val grid = CellGrid(boardSet.rows, boardSet.cols, top = HEADER_FRACTION)
                         val aac = AacSession(boardSet)
-                        synchronized(sessionLock) { session = aac }
-                        runtime = created
-                        BoardUiState.Ready(created.info, aac.state, output.speechStatus.value)
+                        synchronized(lock) {
+                            session = aac
+                            engine = GazeSelectionEngine(grid)
+                        }
+                        runtime = rt
+                        BoardUiState.Ready(
+                            rt.info,
+                            grid,
+                            aac.state,
+                            output.speechStatus.value,
+                            calibration.status.value,
+                        )
                     } catch (e: BundleException) {
                         BoardUiState.NoModel(e.message ?: "invalid model bundle")
                     } catch (e: BoardException) {
@@ -94,12 +114,22 @@ class BoardViewModel
                     _state.update { if (it is BoardUiState.Ready) it.copy(speech = status) else it }
                 }
             }
+            viewModelScope.launch {
+                calibration.status.collect { status ->
+                    _state.update { if (it is BoardUiState.Ready) it.copy(calibration = status) else it }
+                }
+            }
+        }
+
+        /** The board became visible again (e.g. back from calibration): drop any stale hover or blink state. */
+        fun onShown() {
+            synchronized(lock) { engine?.reset() }
         }
 
         /** Called on the camera analysis thread for every frame. */
         fun onFrame(frame: CameraFrame) {
             val current = runtime ?: return
-            val result =
+            val gaze =
                 try {
                     current.process(frame)
                 } catch (e: Exception) {
@@ -108,37 +138,34 @@ class BoardViewModel
                     _state.update { if (it is BoardUiState.Ready) it.copy(frameErrors = it.frameErrors + 1) else it }
                     return
                 }
-            val selected = result.selection.selectedCell
-            if (selected == null) {
-                _state.update { if (it is BoardUiState.Ready) it.copy(frame = result) else it }
-                return
-            }
-            val (effects, aac) =
-                synchronized(sessionLock) {
+            val (selection, effects, aac) =
+                synchronized(lock) {
+                    val selection = engine?.onFrame(gaze.toSignal()) ?: return
+                    val cell = selection.selectedCell
                     val s = session ?: return
-                    s.select(selected) to s.state
+                    if (cell == null) Triple(selection, null, null) else Triple(selection, s.select(cell), s.state)
                 }
-            output.perform(effects)
+            effects?.let(output::perform)
             _state.update { state ->
                 if (state !is BoardUiState.Ready) return@update state
-                state.copy(
-                    frame = result,
-                    aac = aac,
-                    lastSelection = selected,
-                    lastSelectionAccepted = AacEffect.Confirm in effects,
-                    selectionCount = state.selectionCount + 1,
-                )
+                if (effects == null || aac == null) {
+                    state.copy(frame = gaze, selection = selection)
+                } else {
+                    state.copy(
+                        frame = gaze,
+                        selection = selection,
+                        aac = aac,
+                        lastSelection = selection.selectedCell,
+                        lastSelectionAccepted = AacEffect.Confirm in effects,
+                        selectionCount = state.selectionCount + 1,
+                    )
+                }
             }
         }
 
         fun onCameraError(error: Throwable) {
             Log.e(TAG, "Camera error", error)
             _state.value = BoardUiState.Failed("Camera: ${error.message ?: error.javaClass.simpleName}")
-        }
-
-        override fun onCleared() {
-            runtime?.close()
-            runtime = null
         }
 
         private companion object {

@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   domain:
-    name: core:domain (JVM unit + golden parity tests)
+    name: core:domain + core:data (JVM unit + golden parity tests)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :core:domain:check --no-daemon
+      - run: ./gradlew :core:domain:check :core:data:check --no-daemon
 
   app:
     name: app (ktlint, unit tests, lint, APKs)
@@ -39,7 +39,7 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew ktlintCheck testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon
+      - run: ./gradlew ktlintCheck :core:data:test testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest --no-daemon
       - uses: actions/upload-artifact@v4
         if: always()
         with:
